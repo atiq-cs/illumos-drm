@@ -195,6 +195,39 @@ impl Resv {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Linux's `dma_resv_replace_fences`: every fence of `context` becomes
+    /// `fence` with `usage` (amdgpu swaps its eviction and VM fences this
+    /// way). The calling thread holds the lock as
+    /// [`WwMutex::lock_raw`](crate::wwmutex::WwMutex::lock_raw) takes it
+    /// (`EINVAL` otherwise), so the list changes only here meanwhile. The
+    /// replaced references are dropped after the list's lock.
+    pub fn replace_fences_raw(&self, context: u64, fence: &Fence, usage: Usage, ctx: &Sleepable) -> Result<(), Errno> {
+        if !self.lock.held_raw_by_current() {
+            return Err(Errno::EINVAL);
+        }
+        let n = self.fences.lock().iter().filter(|(f, _)| f.context() == context).count();
+        if n == 0 {
+            return Ok(());
+        }
+        let mut old = KVec::new();
+        old.reserve(n, ctx)?;
+        {
+            let mut l = self.fences.lock();
+            for e in l.iter_mut() {
+                if e.0.context() == context {
+                    let (prev, _) = core::mem::replace(e, (fence.clone(), usage));
+                    // Room for n was reserved and only this thread changes
+                    // the list: push does not allocate.
+                    let _ = old.push(prev, ctx);
+                }
+            }
+        }
+        for f in drain(old) {
+            f.put(Ctx::Sleep(ctx));
+        }
+        Ok(())
+    }
 }
 
 impl Default for Resv {

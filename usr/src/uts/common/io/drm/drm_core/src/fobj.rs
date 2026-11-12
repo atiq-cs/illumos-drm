@@ -183,6 +183,17 @@ impl FObj {
         Ok(l.len() - 1)
     }
 
+    /// The kernel address of the object's memory if the core allocated it
+    /// as one piece (one backing covering the object), for a PRIME import.
+    /// The memory lives as long as the object.
+    pub(crate) fn kernel_memory(&self) -> Option<NonNull<u8>> {
+        let l = self.mem.lock();
+        match &l[..] {
+            [m] if m.size() >= self.size => Some(m.kernel_ptr()),
+            _ => None,
+        }
+    }
+
     /// Runs `f` on backing `i`.
     pub(crate) fn with_backing<R>(&self, i: usize, f: impl FnOnce(&SysMem) -> R) -> Option<R> {
         let l = self.mem.lock();
