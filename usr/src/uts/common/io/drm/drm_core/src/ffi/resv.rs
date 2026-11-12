@@ -260,6 +260,33 @@ pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
     }
 }
 
+/// Facade 2.1: Linux's `dma_resv_replace_fences`, for the LinuxKPI layer.
+/// The calling thread holds `obj` (dma_resv_lock); 0, or `-EINVAL` (not
+/// held, no reservation or fence, bad usage), `-ENOMEM`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drm_illumos_resv_replace_fences(
+    obj: *mut f::dma_resv,
+    context: u64,
+    fence: *mut f::dma_fence,
+    u: f::dma_resv_usage,
+) -> i32 {
+    // SAFETY: documented for thread context.
+    let ctx = unsafe { super::sleepable() };
+    // SAFETY: the caller holds the object and the fence.
+    let (Some(r), Some(fc)) = (unsafe { resv(obj) }, unsafe { super::fence::core_fence(fence) }) else {
+        return neg(Errno::EINVAL);
+    };
+    let ret = match usage(u) {
+        Some(u) => r.replace_fences_raw(context, &fc, u, &ctx),
+        None => Err(Errno::EINVAL),
+    };
+    fc.put(Ctx::Sleep(&ctx));
+    match ret {
+        Ok(()) => 0,
+        Err(e) => neg(e),
+    }
+}
+
 /// Linux's `dma_resv_trylock`: takes the lock without waiting, as
 /// `dma_resv_lock(obj, NULL)` would; false if anyone holds it. A lock
 /// taken here belongs to no transaction: on success the transaction
