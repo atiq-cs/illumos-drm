@@ -38,6 +38,11 @@
 
 #include "drm.h"
 
+/* Linux 6.8; libdrm 2.4.109's drm.h predates it. */
+#ifndef DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP
+#define	DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP	0x15
+#endif
+
 /*
  * The nodes under test. Device numbers are shared by every DRM driver
  * (misc/drm_core), so rdrmnull's devices are card<N> and renderD<128+N>
@@ -202,6 +207,12 @@ test_caps(int fd, const char *node)
 		{ DRM_CAP_DUMB_PREFERRED_DEPTH, 24, "DUMB_PREFERRED_DEPTH" },
 		{ DRM_CAP_DUMB_PREFER_SHADOW, 1, "DUMB_PREFER_SHADOW" },
 		{ DRM_CAP_CRTC_IN_VBLANK_EVENT, 1, "CRTC_IN_VBLANK_EVENT" },
+		/*
+		 * Known since the core answers it as Linux: the device's
+		 * asynchronous flips, with atomic mode setting only. The null
+		 * drivers flip synchronously.
+		 */
+		{ DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP, 0, "ATOMIC_ASYNC_PAGE_FLIP" },
 	};
 	char what[128];
 	uint64_t val;
@@ -215,8 +226,8 @@ test_caps(int fd, const char *node)
 		check(r == 0 && val == caps[i].want, what);
 	}
 	errno = 0;
-	r = drmGetCap(fd, 0x15, &val);
-	(void) snprintf(what, sizeof (what), "drmGetCap(0x15, unknown) on %s is EINVAL", node);
+	r = drmGetCap(fd, 0x16, &val);
+	(void) snprintf(what, sizeof (what), "drmGetCap(0x16, unknown) on %s is EINVAL", node);
 	check(is_err(r, EINVAL), what);
 }
 
