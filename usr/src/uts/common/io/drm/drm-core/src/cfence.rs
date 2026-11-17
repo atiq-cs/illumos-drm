@@ -108,7 +108,7 @@ const MAGIC: u64 = 0x646d_615f_6663_6531; // "dma_fce1"
 /// The tail: `[0]` the [`FenceCore`], `[1]` its check, `[2..4]` the
 /// deferred-release node.
 const TAIL_DEFER: usize = 2;
-const _: () = assert!(RawDefer::SIZE == 2 * size_of::<u64>());
+const _: () = assert!(RawDefer::<FenceDomain>::SIZE == 2 * size_of::<u64>());
 const _: () = assert!(size_of::<[u64; 4]>() == 32);
 const _: () = assert!(offset_of!(f::dma_fence_cb, node) == 0);
 
@@ -694,7 +694,7 @@ pub unsafe fn put(fence: *mut f::dma_fence, ctx: Ctx<'_>, domain: &FenceDomain) 
     let inline = matches!(ctx, Ctx::Sleep(_)) && !unsafe { lk::owned(lock_of(fence)) } && !relay_armed(fence);
     match ctx {
         // SAFETY: the last reference.
-        Ctx::Sleep(s) if inline => unsafe { release(fence, s) },
+        Ctx::Sleep(s) if inline => unsafe { release(fence, s, domain) },
         // SAFETY: the last reference.
         _ => unsafe { defer(fence, domain) },
     }
@@ -738,12 +738,12 @@ pub unsafe fn put_deferred(fence: *mut f::dma_fence, domain: Option<&FenceDomain
     }
 }
 
-unsafe fn run_release(node: NonNull<RawDefer>, ctx: &Sleepable) {
+unsafe fn run_release(node: NonNull<RawDefer<FenceDomain>>, owner: &FenceDomain, ctx: &Sleepable) {
     let off = offset_of!(f::dma_fence, __core) + TAIL_DEFER * size_of::<u64>();
     // SAFETY: the node was parked by defer() at this offset of a structure.
     let fence = unsafe { (node.as_ptr() as *mut u8).sub(off) } as *mut f::dma_fence;
     // SAFETY: the structure's last reference was handed to the drain.
-    unsafe { release(fence, ctx) };
+    unsafe { release(fence, ctx, owner) };
 }
 
 /// Parks the release of `fence` on `domain`'s task queue.
@@ -753,17 +753,19 @@ unsafe fn run_release(node: NonNull<RawDefer>, ctx: &Sleepable) {
 unsafe fn defer(fence: *mut f::dma_fence, domain: &FenceDomain) {
     // SAFETY: the tail's node belongs to the release from now on.
     unsafe {
-        let node = NonNull::new_unchecked(tail(fence).add(TAIL_DEFER) as *mut RawDefer);
+        let node = NonNull::new_unchecked(tail(fence).add(TAIL_DEFER) as *mut RawDefer<FenceDomain>);
         domain.defer_raw(node, run_release);
     }
 }
 
 /// Releases a structure whose last reference is gone. Thread context, the
-/// fence's lock not held.
+/// fence's lock not held. `on` is the domain the release runs for, which
+/// publishes its counters afterwards: the one whose drain runs it, or the
+/// one [`put`] was given.
 ///
 /// # Safety
 /// The caller owns the structure (its count is zero).
-pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable) {
+pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable, on: &FenceDomain) {
     // SAFETY: the caller's contract.
     unsafe {
         let l = lock_of(fence);
@@ -800,7 +802,19 @@ pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable) {
                 let _ = removed;
             }
             if let Some(f) = (*core.fence.get()).take() {
+                // A core fence of another domain than `on` (a proxy of a
+                // device's fence, from drm_illumos_fence_create) changes
+                // that domain's counters, which `on` does not publish, so
+                // it publishes them here; same-domain fences (a native
+                // fence's shadow) are left to `on`. The clone keeps the
+                // domain alive across the put, which may drop the fence's
+                // reference; it is not the last, as the device holds its
+                // own until no fence of the domain is left.
+                let other = (!ptr::eq(&**f.domain(), on)).then(|| f.domain().clone());
                 f.put(Ctx::Sleep(ctx));
+                if let Some(d) = other {
+                    d.publish();
+                }
             }
             drop(core);
         }

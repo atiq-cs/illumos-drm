@@ -711,6 +711,71 @@ fn a_proxy_follows_its_core_fence() {
     assert_eq!(d.stats.live()[0], 0, "no core fence left");
 }
 
+/// A device's fence handed out as a proxy on the module domain (the
+/// facade's `drm_illumos_fence_create`), its descriptor already given up:
+/// the proxy's last put destroys the core fence, whether the release is
+/// parked on the module domain (interrupt context) or runs inline, and the
+/// device's published counters show it gone at once, not at the device's
+/// next entry point.
+#[test]
+fn releasing_a_proxy_publishes_its_core_fence_domain() {
+    let dev = domain();
+    let module = domain();
+    for parked in [true, false] {
+        let core = Fence::new(&dev, dev.alloc_contexts(1), 1, &sleep()).unwrap();
+        let p = proxy(core, &module);
+        assert!(!p.is_null());
+        // A device entry point publishes while the fence is live.
+        dev.publish();
+        assert_eq!(dev.published_live()[0], 1);
+        let before = dev.publishes();
+        // SAFETY: a live proxy with the only reference.
+        unsafe {
+            signal(p, None);
+            if parked {
+                put(p, Ctx::Atomic(&atomic()), &module);
+                assert_eq!(dev.stats.live()[0], 1, "parked, not released, in interrupt context");
+                module.drain(&sleep());
+            } else {
+                put(p, Ctx::Sleep(&sleep()), &module);
+            }
+        }
+        assert_eq!(dev.stats.live()[0], 0, "the core fence is destroyed");
+        assert_eq!(dev.published_live(), [0; 8], "the device's published counters show it (parked: {parked})");
+        assert_eq!(dev.publishes(), before + 1, "the release publishes the device once (parked: {parked})");
+        assert_eq!(module.stats.live(), [0; 8]);
+    }
+}
+
+/// A native fence (`dma_fence_init`) and its shadow belong to one domain:
+/// releasing it, parked or inline, leaves the publication to that domain's
+/// drain or to `put`'s caller and does not publish once per fence.
+#[test]
+fn releasing_a_native_fence_does_not_publish_per_fence() {
+    let d = domain();
+    for parked in [true, false] {
+        let (fence, c) = mock(&PLAIN, true, &d);
+        assert_eq!(d.stats.live()[0], 1, "the shadow");
+        let before = d.publishes();
+        // SAFETY: a live fence with the only reference.
+        unsafe {
+            signal(fence, None);
+            if parked {
+                put(fence, Ctx::Atomic(&atomic()), &d);
+                d.drain(&sleep());
+            } else {
+                put(fence, Ctx::Sleep(&sleep()), &d);
+            }
+        }
+        assert_eq!(c.released.load(Ordering::SeqCst), 1);
+        assert_eq!(d.stats.live()[0], 0, "the shadow is destroyed");
+        // The drain publishes once at its end; an inline put leaves it to
+        // its caller (dma_fence_put).
+        let want = before + u64::from(parked);
+        assert_eq!(d.publishes(), want, "no publication per fence (parked: {parked})");
+    }
+}
+
 struct P(*mut f::dma_fence);
 // SAFETY: the fences are thread-safe.
 unsafe impl Send for P {}

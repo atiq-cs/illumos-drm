@@ -95,7 +95,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU32, 
 
 use ddi::{Errno, IntrPriority, Sleepable};
 
-use crate::defer::{Ctx, DeferLink, DeferList, Deferrable, RawDefer, RawDeferList};
+use crate::defer::{Ctx, DeferLink, DeferList, Deferrable, RawDefer, RawDeferList, RawRun};
 use crate::karc::{KArc, KArcLast};
 use crate::ksync::{self, KCondVar, KMutex, Nanos, Wake};
 use crate::kvec::KVec;
@@ -217,7 +217,7 @@ pub struct FenceDomain {
     pri: Option<IntrPriority>,
     deferred: DeferList<FenceInner>,
     /// Releases of C fence structures parked in interrupt context.
-    raw: RawDeferList,
+    raw: RawDeferList<FenceDomain>,
     /// Held by a drain while it runs parked releases, so that
     /// [`FenceDomain::barrier`] waits for one in progress.
     drain_lock: KMutex<()>,
@@ -227,6 +227,13 @@ pub struct FenceDomain {
     /// The `sync` kstat the counters are copied to.
     #[cfg(not(test))]
     kstat: Option<ddi::TypedKstat<SyncKstat>>,
+    /// The live counters as [`FenceDomain::publish`] last copied them,
+    /// standing in for the kstat on the host.
+    #[cfg(test)]
+    published: [AtomicU64; 8],
+    /// Calls of [`FenceDomain::publish`] so far, on the host.
+    #[cfg(test)]
+    publishes: AtomicU64,
 }
 
 /// A raw pointer to the domain for the drain task.
@@ -313,6 +320,8 @@ impl FenceDomain {
                 drain_lock: KMutex::new(()),
                 drain_scheduled: AtomicBool::new(false),
                 stats: SyncStats::default(),
+                published: [const { AtomicU64::new(0) }; 8],
+                publishes: AtomicU64::new(0),
             },
             ctx,
         )
@@ -344,7 +353,7 @@ impl FenceDomain {
     ///
     /// # Safety
     /// As [`RawDeferList::push`].
-    pub unsafe fn defer_raw(&self, node: NonNull<RawDefer>, run: unsafe fn(NonNull<RawDefer>, &Sleepable)) {
+    pub unsafe fn defer_raw(&self, node: NonNull<RawDefer<FenceDomain>>, run: RawRun<FenceDomain>) {
         SyncStats::inc(&self.stats.deferred);
         // SAFETY: the caller's contract.
         unsafe { self.raw.push(node, run) };
@@ -391,7 +400,7 @@ impl FenceDomain {
         // were deferred themselves), and destroying a fence never parks a
         // raw release, so raw first, then the fences, until both are empty.
         while !self.deferred.is_empty() || !self.raw.is_empty() {
-            self.raw.drain(ctx);
+            self.raw.drain(self, ctx);
             drop(self.deferred.take_all(ctx));
         }
         #[cfg(test)]
@@ -400,8 +409,21 @@ impl FenceDomain {
     }
 
     /// Copies the counters to the `sync` kstat. Thread context (the kstat
-    /// mutex is adaptive); a no-op on the host.
+    /// mutex is adaptive); on the host it records the live counters
+    /// for `FenceDomain::published_live`.
+    ///
+    /// The kstat is a copy, refreshed only here: by the core's entry points
+    /// that change the counters (sync object, sync file and PRIME ioctls,
+    /// closes, detach), by a drain after its releases, and by a release
+    /// that destroys a fence of another domain than the one it runs for
+    /// (`cfence::release`). The driver-ioctl path itself does not publish.
     pub fn publish(&self) {
+        #[cfg(test)]
+        self.publishes.fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
+        for (p, v) in self.published.iter().zip(self.stats.live()) {
+            p.store(v, Ordering::Relaxed);
+        }
         #[cfg(not(test))]
         if let Some(k) = &self.kstat {
             let s = &self.stats;
@@ -423,6 +445,19 @@ impl FenceDomain {
             g.dmabufs.set(l(&s.dmabufs));
             g.anon_files.set(l(&s.anon_files));
         }
+    }
+
+    /// The live counters as last published (the kstat's view), for host
+    /// tests.
+    #[cfg(test)]
+    pub fn published_live(&self) -> [u64; 8] {
+        self.published.each_ref().map(|a| a.load(Ordering::Relaxed))
+    }
+
+    /// The number of publications so far, for host tests.
+    #[cfg(test)]
+    pub fn publishes(&self) -> u64 {
+        self.publishes.load(Ordering::Relaxed)
     }
 
     /// Waits for a drain task that runs now, then drains what is parked,
