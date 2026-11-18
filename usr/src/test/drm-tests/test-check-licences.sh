@@ -100,6 +100,14 @@ printf '// SPDX-License-Identifier: MIT\000 AND GPL-2.0\n' > "$t/nul.c"
 printf '// SPDX-License-Identifier: GPL\300x\n' > "$t/c0.c"
 printf "// SPDX-License-Identifier: MIT\n" > "$t/it's.c"
 mkdir "$t/dir.c"
+# Known weaknesses, pinned as they are today and inherited from the
+# script this one replaced. They are not wanted properties: a change that
+# refuses any of them is welcome and only has to change the expectation
+# below. A lowercase operator and two identifiers without an operator
+# are not read as an expression; only the first tag of a file counts.
+printf '// SPDX-License-Identifier: GPL-2.0 and MIT\n' > "$t/weak-lowercase.c"
+printf '// SPDX-License-Identifier: GPL-2.0 MIT\n' > "$t/weak-no-operator.c"
+printf '// SPDX-License-Identifier: MIT\n// SPDX-License-Identifier: GPL-2.0-only\n' > "$t/weak-second-tag.c"
 
 # Runs the check on the list in file $1; sets out and st.
 run() {
@@ -119,13 +127,24 @@ $3"
 	echo "PASS $1"
 }
 
+# The names and the refusal lines of every single-file case, for the run
+# of them all as one list further down.
+: > "$tmp/all-list"
+: > "$tmp/all-expected"
+nall=0
+nbad=0
+
 one() {
 	# $1: file, $2: expected exit status, $3: expected refusal or "".
 	printf '%s\n' "$1" > "$tmp/list"
 	run "$tmp/list"
+	printf '%s\n' "$1" >> "$tmp/all-list"
+	nall=$((nall + 1))
 	if [ -n "$3" ]; then
 		expect "$1" "$2" "check-licences: $1: $3
 check-licences: 1 files, 1 refused"
+		printf '%s\n' "check-licences: $1: $3" >> "$tmp/all-expected"
+		nbad=$((nbad + 1))
 	else
 		expect "$1" "$2" "check-licences: 1 files, 0 refused"
 	fi
@@ -164,6 +183,16 @@ one c0.c 1 "SPDX 'GPL$(printf "\357\277\275")x' is not MIT-compatible"
 one "it's.c" 0 ''
 one missing.c 1 "cannot read $t/missing.c"
 one dir.c 1 "cannot read $t/dir.c"
+one weak-lowercase.c 0 ''
+one weak-no-operator.c 0 ''
+one weak-second-tag.c 0 ''
+
+# Every case above again, as one list. nul.c is in it, so every file is
+# read the way files are read when one of them holds a NUL, and the
+# verdicts must be the same.
+run "$tmp/all-list"
+expect 'all cases as one list' 1 "$(cat "$tmp/all-expected")
+check-licences: $nall files, $nbad refused"
 
 # Blank and white-space lines in the list are skipped and not counted;
 # the list may be a CR LF file.
@@ -178,6 +207,50 @@ expect 'list with a NUL file' 1 "check-licences: c0.c: SPDX 'GPL$(printf "\357\2
 check-licences: nul.c: SPDX 'MIT\\x00 AND GPL-2.0' is not MIT-compatible
 check-licences: 3 files, 2 refused"
 
+
+# The fast way of reading files is allowed only by a scan that has shown
+# that no file holds a NUL. With a tool of that scan replaced by one that
+# fails, reads nothing, stops early or reports no NUL, the NUL in nul.c
+# must still be seen: an awk that cuts a line at a NUL would otherwise
+# read "MIT" and accept the file.
+real_xargs=$(command -v xargs)
+real_tr=$(command -v tr)
+printf 'mit.c\nnul.c\n' > "$tmp/list"
+nulmsg="check-licences: nul.c: SPDX 'MIT\\x00 AND GPL-2.0' is not MIT-compatible
+check-licences: 2 files, 1 refused"
+nstub=0
+stub() {
+	# $1: case name, $2: tool to replace, $3: its replacement's body.
+	nstub=$((nstub + 1))
+	mkdir "$tmp/stub$nstub"
+	printf '#!/bin/sh\n%s\n' "$3" > "$tmp/stub$nstub/$2"
+	chmod 755 "$tmp/stub$nstub/$2"
+	set +e
+	out=$(PATH="$tmp/stub$nstub:$PATH" sh "$check" "$t" "$tmp/list" 2> "$tmp/err")
+	st=$?
+	set -e
+	expect "$1" 1 "$nulmsg"
+}
+stub 'scan: xargs fails' xargs 'exit 1'
+stub 'scan: xargs reads nothing' xargs 'cat > /dev/null'
+stub 'scan: xargs stops early' xargs "head -2 | \"$real_xargs\" \"\$@\""
+stub 'scan: tr reports no NUL' tr "case \"\$1\" in -cd) cat > /dev/null; exit 0;; esac
+exec \"$real_tr\" \"\$@\""
+stub 'scan: wc counts nothing' wc 'cat > /dev/null; echo 0'
+
+# A tree whose name starts with "-" is not taken for an option.
+mkdir "$tmp/-tree"
+cp "$t/mit.c" "$t/nul.c" "$tmp/-tree/"
+set +e
+out=$(cd "$tmp" && sh "$check" -tree "$tmp/list" 2> "$tmp/err")
+st=$?
+set -e
+expect 'tree name starting with a dash' 1 "$nulmsg"
+
+# A directory given as the list is refused, with nothing on standard output.
+run "$t"
+expect 'list is a directory' 1 ''
+grep 'is a directory' "$tmp/err" > /dev/null || fail 'list is a directory: no message'
 
 # The list on standard input, as prepare-sources.sh passes it.
 set +e

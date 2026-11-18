@@ -246,8 +246,9 @@ function decode(s,    n, i, b, c, need, lo, hi, k, ok) {
 }
 
 # Reads the head of file f; returns -1 if it cannot be read. Not every
-# awk keeps a NUL byte in a record, so when some file holds one (NUL is
-# set), tr turns each NUL into 0xC0 and each 0xC0 into 0xC1. Both bytes
+# awk keeps a NUL byte in a record, so unless the scan below has shown
+# that no file holds one (NUL is set otherwise), tr turns each NUL into
+# 0xC0 and each 0xC0 into 0xC1. Both bytes
 # are always a single invalid UTF-8 byte, so 0xC0 then stands only for
 # a NUL, which is likewise one character, neither white space nor a
 # line break.
@@ -359,14 +360,42 @@ BEGIN {
 # The names, as "f" and the name per line and then "." (or "e" if the
 # list cannot be read).
 root=$1 list=$2
+# A directory is not a list. What reading one gives depends on the awk.
+if [ -d "$list" ]; then
+	echo "check-licences: $list is a directory, not a list of paths" >&2
+	exit 1
+fi
 names=$(CL_LIST=$list CL_MODE=list "$AWK" "$prog") || exit 1
-# Only if some file holds a NUL is each one read through tr. One cat
-# reads them all; xargs gets every path with each character escaped.
-nul=0
-n=$(printf '%s\n' "$names" | CL_ROOT=$root CL_MODE=xargs "$AWK" "$prog" |
-    xargs cat 2>/dev/null | tr -cd '\000' | wc -c)
-if [ "$n" -gt 0 ]; then
-	nul=1
+# Every file is read through tr, which is safe with NUL bytes but costs a
+# process per file, unless a scan of all the files has positively shown
+# that none holds a NUL. The scan is one pipeline: xargs runs cat on every
+# path (each character escaped, after "--" so that no path is taken for
+# an option) and last on a marker file that holds exactly one NUL; tr
+# keeps the NUL bytes; wc counts them. It has shown that there is no NUL
+# only if xargs (and so every cat), tr and wc exited 0 and the count is
+# exactly 1, the marker's: a scan that stopped early, read nothing or
+# lost a tool never reached the marker or reports a failure. Anything
+# else keeps the safe path, which costs time and cannot accept wrongly.
+nul=1
+scan=$(mktemp -d "${TMPDIR:-/tmp}/check-licences.XXXXXX" 2>/dev/null) || scan=
+if [ -n "$scan" ]; then
+	trap 'rm -rf "$scan"' EXIT
+	trap 'exit 1' HUP INT TERM
+	if printf '\000' > "$scan/marker" &&
+	    printf '%s\n' "$names" |
+	    CL_ROOT=$root CL_MODE=xargs "$AWK" "$prog" > "$scan/paths" &&
+	    printf '%s\n' "$scan/marker" | sed 's/./\\&/g' >> "$scan/paths"; then
+		st=$({ { xargs cat -- < "$scan/paths" 2>/dev/null; echo "x$?" >&3; } |
+		    { tr -cd '\000'; echo "t$?" >&3; } |
+		    wc -c > "$scan/count"; echo "w$?" >&3; } 3>&1)
+		st=$(printf '%s\n' "$st" | sort | tr '\n' ' ')
+		n=$(cat "$scan/count" 2>/dev/null) || n=
+		# shellcheck disable=SC2086
+		n=$(echo $n)
+		if [ "$st" = "t0 w0 x0 " ] && [ "$n" = 1 ]; then
+			nul=0
+		fi
+	fi
 fi
 # The shell tests each name, so that awk never opens a directory.
 set -f
