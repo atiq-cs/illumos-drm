@@ -27,8 +27,9 @@ PKG_SERIAL=${PKG_SERIAL-}
 PKG_PUBLISHER=${PKG_PUBLISHER:-illumos-drm}
 # The kernel C compiles go through a compiler cache only when asked.
 # CC_WRAPPER=auto uses sccache if it is on PATH and answers a probe in time
-# (usr/src/tools/build/cc-wrapper.sh), else plain $CC; the CI sets it. Any
-# other value is taken as the wrapper itself. Unset or empty: plain $CC, as
+# (usr/src/tools/build/cc-wrapper.sh), else plain $CC. Any other value is
+# taken as the wrapper itself. The CI does not set it: with its remote
+# store the cache was slower than compiling. Unset or empty: plain $CC, as
 # sccache's server and its port are shared by everyone on a machine.
 # Linking never uses it.
 CC_WRAPPER=${CC_WRAPPER-}

@@ -23,17 +23,37 @@ fail() {
     exit 0
 }
 mkdir -p "$dir" || fail "cannot create $dir"
+# compile <limit in seconds> <name>: one compile of $dir/<name>.c through
+# sccache. Sets rc (124: the limit ended it) and took (whole seconds).
+compile() {
+    t0=$(date +%s)
+    /usr/bin/timeout "$1" "$s" "$cc" -m64 -O2 -c "$dir/$2.c" -o "$dir/$2.o" > "$dir/$2.log" 2>&1
+    rc=$?
+    took=$(($(date +%s) - t0))
+}
+# Every refusal says which rule fired, with the exit status and the time,
+# because the logs in $dir are gone with a CI guest.
 # Not --start-server: it fails when a server runs already.
 printf 'int cc_wrapper_start(void) { return 0; }\n' > "$dir/start.c"
-/usr/bin/timeout 30 "$s" "$cc" -m64 -O2 -c "$dir/start.c" -o "$dir/start.o" \
-    > "$dir/start.log" 2>&1 || fail "the sccache server did not start (see $dir/start.log)"
-start=$(date +%s)
+compile 30 start
+started=$took
+if [ "$rc" = 124 ]; then
+    fail "rule 'server start': the first compile through sccache ran into the 30 s limit"
+elif [ "$rc" != 0 ]; then
+    fail "rule 'server start': the first compile through sccache exited $rc after ${took}s"
+fi
+begin=$(date +%s)
 for i in 1 2 3 4 5; do
     printf 'int cc_wrapper_probe%s(void) { return %s; }\n' "$i" "$i" > "$dir/probe$i.c"
-    /usr/bin/timeout 10 "$s" "$cc" -m64 -O2 -c "$dir/probe$i.c" -o "$dir/probe$i.o" \
-        > "$dir/probe$i.log" 2>&1 || fail "a probe compile through sccache failed (see $dir/probe$i.log)"
-    [ -s "$dir/probe$i.o" ] || fail "a probe compile through sccache left no object"
-    elapsed=$(($(date +%s) - start))
-    [ "$elapsed" -le 2 ] || fail "$i probe compile(s) through sccache took ${elapsed}s"
+    compile 10 "probe$i"
+    if [ "$rc" = 124 ]; then
+        fail "rule 'probe compile': probe compile $i of 5 through sccache ran into the 10 s limit"
+    elif [ "$rc" != 0 ]; then
+        fail "rule 'probe compile': probe compile $i of 5 through sccache exited $rc after ${took}s"
+    fi
+    [ -s "$dir/probe$i.o" ] || fail "rule 'probe compile': probe compile $i of 5 through sccache left no object"
+    elapsed=$(($(date +%s) - begin))
+    [ "$elapsed" -le 2 ] || fail "rule 'five within 2 s': $i probe compile(s) through sccache took ${elapsed}s"
 done
+echo "cc-wrapper: sccache answers (first compile ${started}s, five probe compiles ${elapsed}s); compiling through it" >&2
 printf '%s' "$s"

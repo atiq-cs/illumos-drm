@@ -17,9 +17,13 @@ jobs:
     # Every step that runs cargo first sources ci-cache.sh: it builds the
     # step without the runner's compiler cache when that cannot start.
     runs-on: rust
+    # The runner enforces this limit on the time the steps run; waiting for
+    # a runner and starting it do not count. A job over it is aborted and
+    # fails, and its log stops without a step's exit line.
     timeout-minutes: 12
     steps:
       - run: >
+          echo "job limit, enforced by the runner: 12 minutes of step time" &&
           curl -sSf https://sh.rustup.rs | env RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo"
           sh -s -- -y --profile minimal --default-toolchain none --no-modify-path &&
           export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 &&
@@ -41,9 +45,11 @@ jobs:
   kmod-illumos:
     # Native illumos, system dmake and pinned nightly Rust.
     runs-on: illumos
+    # Enforced by the runner on the time the steps run, as above.
     timeout-minutes: 25
     steps:
       - run: >
+          echo "job limit, enforced by the runner: 25 minutes of step time" &&
           export PATH="/opt/onbld/bin/i386:$PATH" &&
           { command -v dmake ctfconvert pkgsend pkglint || true; } &&
           for t in dmake ctfconvert pkgsend pkglint; do
@@ -65,20 +71,21 @@ jobs:
           curl -sSf -o target/ddi.mapfile
           https://raw.githubusercontent.com/illumos/illumos-gate/cda5b9a49f77a86a151a20cdde0e948a49b37160/usr/src/uts/common/mapfiles/ddi.mapfile
       # One C compile per online CPU (2 when psrinfo gives none); cargo also
-      # one per CPU, but at most one per 2 GB of memory: the largest rustc of
+      # one per CPU, but at most one per 2 GB of memory (rounded to the nearest
+      # GB: a guest with 8 GB reports a little less): the largest rustc of
       # the build was measured at up to 1.6 GiB resident, a C compile at 0.1 GiB.
       - run: >
           export PATH="$HOME/.cargo/bin:/opt/onbld/bin/i386:$PATH" SCCACHE_STARTUP_TIMEOUT=60 &&
           export SYSINC="$PWD/target/sysinc" DDI_MAPFILE="$PWD/target/ddi.mapfile" &&
           cpus=$(/usr/sbin/psrinfo | grep -c on-line || :) && if [ "${cpus:-0}" -lt 1 ]; then cpus=2; fi &&
-          gb=$(/usr/sbin/prtconf 2>/dev/null | awk '/^Memory size:/ {print int($3 / 1024)}') && : "${gb:=4}" &&
+          gb=$(/usr/sbin/prtconf 2>/dev/null | awk '/^Memory size:/ {print int(($3 + 512) / 1024)}') && : "${gb:=4}" &&
           rjobs=$((gb / 2)) && if [ "$rjobs" -gt "$cpus" ]; then rjobs=$cpus; fi && if [ "$rjobs" -lt 1 ]; then rjobs=1; fi &&
           export DMAKE_MAX_JOBS="$cpus" CARGO_BUILD_JOBS="$rjobs" &&
           echo "online CPUs: $cpus, memory: ${gb} GB, C jobs: $DMAKE_MAX_JOBS, cargo jobs: $CARGO_BUILD_JOBS" &&
           . usr/src/tools/build/ci-cache.sh && . ./myenv.sh && /usr/bin/dmake setup && /usr/bin/dmake install &&
           /usr/bin/dmake check && /usr/bin/dmake lint && /usr/bin/dmake package
-      # The compiler cache's counts for this job (Rust and, when the probe of
-      # myenv.sh chose it, C); informational, never fails the job, and starts
+      # The compiler cache's counts for this job (Rust; C is compiled by plain
+      # gcc in CI); informational, never fails the job, and starts
       # no server (empty counts if none runs). Only the counts: the other
       # lines name the cache's store.
       - run: if command -v sccache >/dev/null 2>&1; then sccache --show-stats 2>/dev/null | egrep '^(Compile requests|Cache hits|Cache misses|Cache errors|Cache read errors|Cache write errors|Non-cacheable calls|Average)' || true; fi
