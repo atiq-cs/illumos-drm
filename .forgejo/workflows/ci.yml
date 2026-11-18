@@ -17,9 +17,13 @@ jobs:
     # Every step that runs cargo first sources ci-cache.sh: it builds the
     # step without the runner's compiler cache when that cannot start.
     runs-on: rust
+    # The runner enforces this limit on the time the steps run; waiting for
+    # a runner and starting it do not count. A job over it is aborted and
+    # fails, and its log stops without a step's exit line.
     timeout-minutes: 12
     steps:
       - run: >
+          echo "job limit, enforced by the runner: 12 minutes of step time" &&
           curl -sSf https://sh.rustup.rs | env RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo"
           sh -s -- -y --profile minimal --default-toolchain none --no-modify-path &&
           export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 &&
@@ -41,9 +45,11 @@ jobs:
   kmod-illumos:
     # Native illumos, system dmake and pinned nightly Rust.
     runs-on: illumos
+    # Enforced by the runner on the time the steps run, as above.
     timeout-minutes: 25
     steps:
       - run: >
+          echo "job limit, enforced by the runner: 25 minutes of step time" &&
           export PATH="/opt/onbld/bin/i386:$PATH" &&
           { command -v dmake ctfconvert pkgsend pkglint || true; } &&
           for t in dmake ctfconvert pkgsend pkglint; do
