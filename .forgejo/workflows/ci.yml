@@ -14,22 +14,25 @@ jobs:
     # Type-check, lint, format-check, document and run the host tests
     # against the hosted illumos target. The toolchain pinned in
     # rust-toolchain.toml goes into a private rustup in $HOME.
+    # Every step that runs cargo first sources ci-cache.sh: it builds the
+    # step without the runner's compiler cache when that cannot start.
     runs-on: rust
+    timeout-minutes: 12
     steps:
       - run: >
           curl -sSf https://sh.rustup.rs | env RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo"
           sh -s -- -y --profile minimal --default-toolchain none --no-modify-path &&
           export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 &&
           rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy --target x86_64-unknown-illumos
-      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && cargo check --workspace --target x86_64-unknown-illumos
-      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && cargo clippy --workspace --target x86_64-unknown-illumos -- -D warnings
-      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && cargo fmt --all -- --check
-      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude xtask --no-deps --target x86_64-unknown-illumos
-      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && cargo test -p drm-core -p drm-uapi -p drm-facade && cargo test -p virtio_gpu --no-default-features
-      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && cargo xtask uapi-check usr/src/tools/uapi/drm_layout.oibldofgate.out
+      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo check --workspace --target x86_64-unknown-illumos
+      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo clippy --workspace --target x86_64-unknown-illumos -- -D warnings
+      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo fmt --all -- --check
+      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && RUSTDOCFLAGS="-D warnings" cargo doc --workspace --exclude xtask --no-deps --target x86_64-unknown-illumos
+      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo test -p drm-core -p drm-uapi -p drm-facade && cargo test -p virtio_gpu --no-default-features
+      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo xtask uapi-check usr/src/tools/uapi/drm_layout.oibldofgate.out
       # The facade's layouts in Rust (drm-facade-sys) against gcc's on
       # illumos (usr/src/tools/facade/facade_layout.c compiled with gcc -S).
-      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && cargo xtask facade-check usr/src/tools/facade/facade_layout.illumos.out
+      - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo xtask facade-check usr/src/tools/facade/facade_layout.illumos.out
       # The files generated from the facade headers (both mapfiles, the
       # layout program, xtask's table) match bindings.rs; with bindgen and
       # ILLUMOS_GATE the script regenerates bindings.rs from the headers too.
@@ -38,6 +41,7 @@ jobs:
   kmod-illumos:
     # Native illumos, system dmake and pinned nightly Rust.
     runs-on: illumos
+    timeout-minutes: 25
     steps:
       - run: >
           export PATH="/opt/onbld/bin/i386:$PATH" &&
@@ -60,8 +64,20 @@ jobs:
       - run: >
           curl -sSf -o target/ddi.mapfile
           https://raw.githubusercontent.com/illumos/illumos-gate/cda5b9a49f77a86a151a20cdde0e948a49b37160/usr/src/uts/common/mapfiles/ddi.mapfile
+      # One C compile per online CPU (2 when psrinfo gives none); cargo also
+      # one per CPU, but at most one per 2 GB of memory: the largest rustc of
+      # the build was measured at up to 1.6 GiB resident, a C compile at 0.1 GiB.
       - run: >
           export PATH="$HOME/.cargo/bin:/opt/onbld/bin/i386:$PATH" SCCACHE_STARTUP_TIMEOUT=60 &&
           export SYSINC="$PWD/target/sysinc" DDI_MAPFILE="$PWD/target/ddi.mapfile" &&
-          . ./myenv.sh && /usr/bin/dmake setup && /usr/bin/dmake install &&
+          cpus=$(/usr/sbin/psrinfo | grep -c on-line || :) && if [ "${cpus:-0}" -lt 1 ]; then cpus=2; fi &&
+          gb=$(/usr/sbin/prtconf 2>/dev/null | awk '/^Memory size:/ {print int($3 / 1024)}') && : "${gb:=4}" &&
+          rjobs=$((gb / 2)) && if [ "$rjobs" -gt "$cpus" ]; then rjobs=$cpus; fi && if [ "$rjobs" -lt 1 ]; then rjobs=1; fi &&
+          export DMAKE_MAX_JOBS="$cpus" CARGO_BUILD_JOBS="$rjobs" &&
+          echo "online CPUs: $cpus, memory: ${gb} GB, C jobs: $DMAKE_MAX_JOBS, cargo jobs: $CARGO_BUILD_JOBS" &&
+          . usr/src/tools/build/ci-cache.sh && . ./myenv.sh && /usr/bin/dmake setup && /usr/bin/dmake install &&
           /usr/bin/dmake check && /usr/bin/dmake lint && /usr/bin/dmake package
+      # The compiler cache's counts for this job (Rust and, when the probe of
+      # myenv.sh chose it, C); informational, never fails the job, and starts
+      # no server (empty counts if none runs).
+      - run: if command -v sccache >/dev/null 2>&1; then sccache --show-stats || true; fi
