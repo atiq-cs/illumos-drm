@@ -41,7 +41,7 @@ Verify without an upstream checkout or a fetched tree:
   sh usr/src/contrib/linux/verify-vendored.sh -n
 This requires a SOURCES record for every upstream source, exactly the six
 stand-ins above, no symlinks, and acceptance of every source by the existing
-usr/src/uts/intel/io/i915n/check-licences.py gate. Only .gitattributes, SOURCES, README and
+usr/src/uts/intel/io/i915n/check-licences.sh gate. Only .gitattributes, SOURCES, README and
 verify-vendored.sh are excluded as metadata/tooling. The licence gate checks
 the first 6000 characters and first 60 lines for an SPDX MIT alternative
 (rejecting AND/WITH), or an MIT/HPND permission notice.

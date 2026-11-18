@@ -27,7 +27,7 @@ before:drm_kms|before:i915n)
     for o do cat "${o%.o}.d"; done | tr ' \\' '\n\n' |
         grep "^$LINUX/" | grep -v ':$' | sed "s|^$LINUX/||" | sort -u > "$OUT/linux-inputs.txt"
     [ -s "$OUT/linux-inputs.txt" ] || die 'no Linux dependencies'
-    python3 "$repo/usr/src/uts/intel/io/i915n/check-licences.py" "$LINUX" "$OUT/linux-inputs.txt"
+    sh "$repo/usr/src/uts/intel/io/i915n/check-licences.sh" "$LINUX" "$OUT/linux-inputs.txt"
     if [ "$module" = drm_kms ]; then
         sh "$HERE/gates.sh" mapfiles "$OUT" "$@"
     else

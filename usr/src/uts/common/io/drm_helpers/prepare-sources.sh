@@ -14,7 +14,7 @@ drivers/gpu/drm/drm_mm.c
 include/drm/drm_cache.h
 include/drm/drm_mm.h'
 printf '%s\n' "$files" |
-    python3 "$repo/usr/src/uts/intel/io/i915n/check-licences.py" "$LINUX" /dev/fd/0
+    sh "$repo/usr/src/uts/intel/io/i915n/check-licences.sh" "$LINUX" /dev/fd/0
 mkdir -p "$out/linux"
 out=$(CDPATH= cd "$out" && pwd)
 while IFS= read -r f; do
