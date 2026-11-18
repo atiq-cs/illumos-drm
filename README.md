@@ -1453,7 +1453,7 @@ core's stateful modules. The link of `misc/drm_core` reduces every symbol but
 `_init`, `_fini`, `_info`, the 98 facade functions and `drm_debug` to
 local scope (`ld -B reduce -M usr/src/uts/common/io/drm/drm_core/drm_core.mapfile`; 102 global
 symbols), and CI and the test scripts compare the module's global
-symbols with the mapfile. `usr/src/tools/facade/gen_facade.py` generates
+symbols with the mapfile. `usr/src/tools/facade/gen_facade.sh` generates
 `drm_core.mapfile` and the drivers' `usr/src/uts/common/drm/drm_facade.mapfile` from the
 headers, so neither can miss a function. Alternatives: exporting the
 core's Rust interface would export mangled names of one compiler build,
