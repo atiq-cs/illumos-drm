@@ -14,9 +14,9 @@
 # wrapper. The later steps of the job then skip the question: each step is
 # a shell of its own, so the answer is kept in a file under target/.
 #
-# The C compiles follow the same answer: without a working cache CC_WRAPPER
-# is set empty, so myenv.sh compiles with plain $CC and does not probe;
-# with one, myenv.sh's own probe (cc-wrapper.sh) decides.
+# The C compiles follow the same answer: with a working cache CC_WRAPPER is
+# set to auto, so myenv.sh's own probe (cc-wrapper.sh) decides; without one
+# it is set empty and myenv.sh compiles with plain $CC.
 #
 # Only a failed start is handled; a cache that fails after it has started
 # is not.
@@ -43,6 +43,8 @@ if [ -n "${RUSTC_WRAPPER:-}" ]; then
 
 	if [ "$ci_cache_ok" = yes ]; then
 		echo "ci: compiler cache in use"
+		CC_WRAPPER=auto
+		export CC_WRAPPER
 	else
 		echo "ci: compiler cache did not start; building without it"
 		mkdir -p target

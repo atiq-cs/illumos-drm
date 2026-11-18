@@ -79,5 +79,6 @@ jobs:
           /usr/bin/dmake check && /usr/bin/dmake lint && /usr/bin/dmake package
       # The compiler cache's counts for this job (Rust and, when the probe of
       # myenv.sh chose it, C); informational, never fails the job, and starts
-      # no server (empty counts if none runs).
-      - run: if command -v sccache >/dev/null 2>&1; then sccache --show-stats || true; fi
+      # no server (empty counts if none runs). Only the counts: the other
+      # lines name the cache's store.
+      - run: if command -v sccache >/dev/null 2>&1; then sccache --show-stats 2>/dev/null | egrep '^(Compile requests|Cache hits|Cache misses|Cache errors|Cache read errors|Cache write errors|Non-cacheable calls|Average)' || true; fi

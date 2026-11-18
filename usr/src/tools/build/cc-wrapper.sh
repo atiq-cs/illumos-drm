@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright 2026 The illumos-drm authors
 # Print the compiler cache that the kernel C compiles go through, or
-# nothing. myenv.sh runs this once; its answer holds for the whole build.
+# nothing. myenv.sh runs this once when CC_WRAPPER=auto; its answer holds
+# for the whole build.
 #
 # sccache is chosen only when it is on PATH and answers in time: a first
 # compile through it, which starts the server if none runs (at most 30
