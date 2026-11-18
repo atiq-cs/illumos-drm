@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright 2026 The illumos-drm authors
+#
+# The only Python in the repository, read by check-no-python.sh (see
+# docs/contributing.md). Tests, build steps and CI checks are shell or
+# Rust.
+#
+# "py": the developer-run generators. Their outputs are committed; the
+# build, the checks and CI never run them. A tracked Python file not
+# listed here fails the check, and so does a listed one that is missing.
+py usr/src/tools/uapi/gen_uapi.py
+py usr/src/tools/uapi/gen_abi.py
+py usr/src/uts/common/io/drm/drm-core/tests/edid/gen_edid.py
+py usr/src/uts/intel/io/i915n/config/gen-config.py
+py usr/src/uts/intel/io/i915n/illumos/gen-nodisplay.py
+py usr/src/uts/intel/io/i915n/illumos/gen-trace-stubs.py
+#
+# "script": maintainer-run regeneration scripts that run one of the
+# generators above. They are not scanned, but no scanned file may name
+# them, and each must still run Python (otherwise remove the line).
+# The other generators are run by hand (docs/contributing.md).
+script usr/src/tools/uapi/generate.sh

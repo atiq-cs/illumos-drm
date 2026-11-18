@@ -2752,11 +2752,18 @@ ILLUMOS_GATE=~/illumos-gate usr/src/tools/facade/generate.sh   # regenerate bind
 cargo xtask kernel-check --emit | ssh root@host 'mdb -k 2>&1' | cargo xtask kernel-check --verify -
 ```
 
+Tests, build steps and CI checks are shell or Rust; the Python generators
+that remain are run by maintainers only, and
+`usr/src/tools/build/check-no-python.sh` (in `dmake check` and CI) keeps
+Python out of the build, check and CI path. See
+[docs/contributing.md](docs/contributing.md).
+
 ## Continuous integration
 
 `.forgejo/workflows/ci.yml` has two jobs. The hosted Rust job type-checks,
 lints, checks formatting, builds documentation, runs host tests and compares
-uAPI and facade layouts. The native illumos job requires system `dmake`,
+uAPI and facade layouts, and checks that nothing in the build, check or CI
+path runs Python. The native illumos job requires system `dmake`,
 `ctfconvert`, `pkgsend` and `pkglint`, prepares the system headers and gate
 `ddi.mapfile`, then runs `dmake setup`, `install`, `check`, `lint` and `package`.
 It builds both i915 variants and the C and Rust test modules, checks exports,

@@ -46,6 +46,8 @@ CC=${CC:-gcc} OUT=$out/linuxkpi sh usr/src/uts/common/io/linuxkpi/tests/host/hos
 CC=${CC:-gcc} OUT=$out/helpers sh usr/src/uts/common/io/drm_helpers/host-test.sh
 sh usr/src/test/drm-tests/test-drmadm-aliases.sh
 sh usr/src/test/drm-tests/test-check-licences.sh
+sh usr/src/tools/build/check-no-python.sh
+sh usr/src/test/drm-tests/test-check-no-python.sh
 CC=${CC:-gcc} sh usr/src/test/drm-tests/test-hotplug-deadline.sh
 CC=${CC:-gcc} sh usr/src/test/drm-tests/test-dirtyfb-ranges.sh
 /usr/sbin/svccfg validate usr/src/data/drm/drm-perms.xml
