@@ -25,7 +25,18 @@ PKGREPO=${PKGREPO:-$CODEMGR_WS/packages/i386/nightly/repo.redist}
 # PKG_PUBLISHER selects both their publisher and the repository's prefix.
 PKG_SERIAL=${PKG_SERIAL-}
 PKG_PUBLISHER=${PKG_PUBLISHER:-illumos-drm}
-export CODEMGR_WS ROOT DMAKE_MAX_JOBS CARGO_BUILD_JOBS CC LD CARGO
+# The kernel C compiles go through sccache when it is on PATH and answers
+# a probe in time (usr/src/tools/build/cc-wrapper.sh), else plain $CC.
+# Set CC_WRAPPER= (empty) to compile without it. Linking never uses it.
+if [ -z "${CC_WRAPPER+set}" ]; then
+    CC_WRAPPER=$(CODEMGR_WS=$CODEMGR_WS CC=$CC sh "$CODEMGR_WS/usr/src/tools/build/cc-wrapper.sh")
+fi
+if [ -n "$CC_WRAPPER" ]; then
+    # A server that fails mid-build makes the client compile locally.
+    SCCACHE_IGNORE_SERVER_IO_ERROR=1
+    export SCCACHE_IGNORE_SERVER_IO_ERROR
+fi
+export CODEMGR_WS ROOT DMAKE_MAX_JOBS CARGO_BUILD_JOBS CC CC_WRAPPER LD CARGO
 export RUST_TOOLCHAIN CARGO_FLAGS CTFCONVERT SYSINC DDI_MAPFILE
 export CARGO_TARGET_DIR PKGREPO PKG_SERIAL PKG_PUBLISHER
 LC_ALL=C

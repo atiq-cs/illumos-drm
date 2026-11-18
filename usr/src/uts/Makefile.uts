@@ -27,7 +27,7 @@ setup:
 	@sh $(BUILD_TOOLS)/setup.sh
 	@CC=$(CC) I915_DISPLAY=$(DISPLAY) sh $(BUILD_TOOLS)/gen-flags.sh $(MODULE) $(OUT)
 
-COMPILE.c = $(CC) $(CFLAGS) $(CPPFLAGS)
+COMPILE.c = $(CC_COMPILE) $(CFLAGS) $(CPPFLAGS)
 COMPILE.tu = $(COMPILE.c) $(BASENAME_CPPFLAG)\"$(@F:%.o=%)\" $(DEPFLAGS) $(@:%.o=%.d)
 COMPILE = $(COMPILE.c)
 

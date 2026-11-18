@@ -7,6 +7,8 @@ INTEL = $(UTSBASE)/intel
 BUILD_TOOLS = $(SRC)/tools/build
 ROOT:sh= printf '%s' "${ROOT:-$CODEMGR_WS/proto/root_i386}"
 CC:sh= printf '%s' "${CC:-gcc}"
+# The compiler of the kernel C compiles: $CC, after CC_WRAPPER when myenv.sh set one.
+CC_COMPILE:sh= if test -n "${CC_WRAPPER-}"; then printf '%s %s' "$CC_WRAPPER" "${CC:-gcc}"; else printf '%s' "${CC:-gcc}"; fi
 LD:sh= printf '%s' "${LD:-/usr/bin/ld}"
 CARGO:sh= printf '%s' "${CARGO:-cargo}"
 CTFCONVERT:sh= printf '%s' "${CTFCONVERT:-/opt/onbld/bin/i386/ctfconvert}"
