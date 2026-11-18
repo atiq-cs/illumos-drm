@@ -65,13 +65,14 @@ jobs:
           curl -sSf -o target/ddi.mapfile
           https://raw.githubusercontent.com/illumos/illumos-gate/cda5b9a49f77a86a151a20cdde0e948a49b37160/usr/src/uts/common/mapfiles/ddi.mapfile
       # One C compile per online CPU (2 when psrinfo gives none); cargo also
-      # one per CPU, but at most one per 2 GB of memory: the largest rustc of
+      # one per CPU, but at most one per 2 GB of memory (rounded to the nearest
+      # GB: a guest with 8 GB reports a little less): the largest rustc of
       # the build was measured at up to 1.6 GiB resident, a C compile at 0.1 GiB.
       - run: >
           export PATH="$HOME/.cargo/bin:/opt/onbld/bin/i386:$PATH" SCCACHE_STARTUP_TIMEOUT=60 &&
           export SYSINC="$PWD/target/sysinc" DDI_MAPFILE="$PWD/target/ddi.mapfile" &&
           cpus=$(/usr/sbin/psrinfo | grep -c on-line || :) && if [ "${cpus:-0}" -lt 1 ]; then cpus=2; fi &&
-          gb=$(/usr/sbin/prtconf 2>/dev/null | awk '/^Memory size:/ {print int($3 / 1024)}') && : "${gb:=4}" &&
+          gb=$(/usr/sbin/prtconf 2>/dev/null | awk '/^Memory size:/ {print int(($3 + 512) / 1024)}') && : "${gb:=4}" &&
           rjobs=$((gb / 2)) && if [ "$rjobs" -gt "$cpus" ]; then rjobs=$cpus; fi && if [ "$rjobs" -lt 1 ]; then rjobs=1; fi &&
           export DMAKE_MAX_JOBS="$cpus" CARGO_BUILD_JOBS="$rjobs" &&
           echo "online CPUs: $cpus, memory: ${gb} GB, C jobs: $DMAKE_MAX_JOBS, cargo jobs: $CARGO_BUILD_JOBS" &&
