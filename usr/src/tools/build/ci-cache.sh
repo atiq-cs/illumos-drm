@@ -14,9 +14,10 @@
 # wrapper. The later steps of the job then skip the question: each step is
 # a shell of its own, so the answer is kept in a file under target/.
 #
-# The C compiles follow the same answer: with a working cache CC_WRAPPER is
-# set to auto, so myenv.sh's own probe (cc-wrapper.sh) decides; without one
-# it is set empty and myenv.sh compiles with plain $CC.
+# The C compiles do not go through this cache. With the runner's remote
+# store, 548 kernel C files took 378 s at 99.6 % hits and 287 s compiled
+# by plain $CC, both at four jobs (one run each). CC_WRAPPER=auto in
+# myenv.sh remains for a cache with a local store.
 #
 # Only a failed start is handled; a cache that fails after it has started
 # is not.
@@ -43,8 +44,6 @@ if [ -n "${RUSTC_WRAPPER:-}" ]; then
 
 	if [ "$ci_cache_ok" = yes ]; then
 		echo "ci: compiler cache in use"
-		CC_WRAPPER=auto
-		export CC_WRAPPER
 	else
 		echo "ci: compiler cache did not start; building without it"
 		mkdir -p target
@@ -52,13 +51,10 @@ if [ -n "${RUSTC_WRAPPER:-}" ]; then
 		# An empty value, not an unset one: it also overrides a wrapper
 		# named in a cargo configuration file.
 		RUSTC_WRAPPER=
-		CC_WRAPPER=
-		export RUSTC_WRAPPER CC_WRAPPER
+		export RUSTC_WRAPPER
 	fi
 	unset ci_cache_ok
 else
 	echo "ci: no compiler cache configured"
-	CC_WRAPPER=
-	export CC_WRAPPER
 fi
 unset ci_cache_off
