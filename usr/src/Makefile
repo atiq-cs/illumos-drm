@@ -14,13 +14,11 @@ all install clean clobber setup:
 check:
 	@sh $(BUILD_TOOLS)/check.sh
 
+# One dry run from the top: it descends into usr/src, every module (i915n
+# in both variants), cmd/drmadm and pkg, so the makefiles of all of them
+# are read and every target of `all` is resolved.
 lint:
-	@set -e; for d in . usr/src usr/src/cmd/drmadm usr/src/pkg; do \
-	    (cd $(CODEMGR_WS)/$$d && $(MAKE) -n all); \
-	done; for m in $(MODULES); do \
-	    (cd $(INTEL)/$$m && $(MAKE) -n all); \
-	done
-	@cd $(INTEL)/i915n && $(MAKE) -n VARIANT=headless DISPLAY=0 all
+	@cd $(CODEMGR_WS) && $(MAKE) -n all
 	@pkglint $(SRC)/pkg/manifests/drm-core.p5m $(SRC)/pkg/manifests/drm-helpers.p5m $(SRC)/pkg/manifests/drm-kms.p5m $(SRC)/pkg/manifests/linuxkpi.p5m $(SRC)/pkg/manifests/i915n.p5m $(SRC)/pkg/manifests/virtio-gpu.p5m $(SRC)/pkg/manifests/drmadm.p5m
 
 package:
