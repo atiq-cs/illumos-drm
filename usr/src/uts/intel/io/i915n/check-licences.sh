@@ -1,0 +1,388 @@
+#!/bin/sh
+#
+# SPDX-License-Identifier: MIT
+# Copyright 2026 The illumos-drm authors
+#
+# Checks that Linux files built into i915n are MIT-compatible: an SPDX
+# expression that is MIT or offers MIT as an alternative ("GPL-2.0 OR
+# MIT"; an "AND", a "WITH" or a missing MIT refuses), or, without SPDX,
+# the MIT permission notice or the HPND one ("Permission to use, copy,
+# modify, distribute, and sell"). Prints every refused file and exits 1
+# if any.
+#
+#   check-licences.sh <linux tree> <file of tree-relative paths>
+#
+# The list may be /dev/fd/0. Blank lines are skipped. Each file is read
+# as UTF-8 text: the head is its first 6000 characters (CR LF and CR
+# count as one line break, an invalid byte sequence as one character);
+# the SPDX tag is looked for on the first 60 lines of the head, which are
+# split at every Unicode line break; without a tag the head must contain
+# one of the two notices.
+#
+# POSIX awk in the C locale, byte by byte. nawk is used where it exists,
+# since on illumos /usr/bin/awk may be the old awk (oawk), which has no
+# functions or ENVIRON.
+
+if [ "$#" -lt 2 ]; then
+	echo "usage: check-licences.sh <linux tree> <file of tree-relative paths>" >&2
+	exit 1
+fi
+AWK=awk
+if command -v nawk >/dev/null 2>&1; then
+	AWK=nawk
+fi
+LC_ALL=C
+export LC_ALL
+prog='
+function ws_alt() {
+	# Every Unicode white-space character (the \s of the SPDX pattern).
+	return "\t|\n|\013|\014|\r| |\034|\035|\036|\037|\302\205|\302\240|" \
+	    "\341\232\200|\342\200[\200-\212]|\342\200\250|\342\200\251|" \
+	    "\342\200\257|\342\201\237|\343\200\200"
+}
+
+function strip(s) {
+	if (match(s, LEAD))
+		s = substr(s, RLENGTH + 1)
+	if (match(s, TRAIL))
+		s = substr(s, 1, RSTART - 1)
+	return s
+}
+
+# The expression captured by SPDX-License-Identifier:\s*(.+?)\s*(\*/)?\s*$
+# on line s, or "" (with found = 0) if the line does not match.
+function spdx_expr(s,    i, r, t, v) {
+	found = 0
+	i = index(s, TAG)
+	if (i == 0)
+		return ""
+	r = substr(s, i + length(TAG))
+	if (r == "")
+		return ""
+	found = 1
+	t = r
+	if (match(t, LEAD))
+		t = substr(t, RLENGTH + 1)
+	if (t == "") {
+		# Only white space: the lazy group takes the last character.
+		match(r, LASTWS)
+		return substr(r, RSTART)
+	}
+	if (match(t, TRAIL))
+		t = substr(t, 1, RSTART - 1)
+	if (length(t) >= 2 && substr(t, length(t) - 1) == "*/") {
+		v = substr(t, 1, length(t) - 2)
+		if (match(v, TRAIL))
+			v = substr(v, 1, RSTART - 1)
+		return v == "" ? "*/" : v
+	}
+	return t
+}
+
+function spdx_ok(e,    w, n, k, mit) {
+	gsub(/[()]/, " ", e)
+	gsub(WSANY, " ", e)
+	n = split(e, w, " ")
+	mit = 0
+	for (k = 1; k <= n; k++) {
+		if (w[k] == "AND" || w[k] == "WITH")
+			return 0
+		if (w[k] == "MIT")
+			mit = 1
+	}
+	return mit
+}
+
+function nonprintable(cp) {
+	return (cp >= 128 && cp <= 160) || cp == 173 || cp == 1564 ||
+	    cp == 5760 || cp == 6158 || (cp >= 8192 && cp <= 8207) ||
+	    (cp >= 8232 && cp <= 8239) || (cp >= 8287 && cp <= 8303) ||
+	    cp == 12288 || (cp >= 57344 && cp <= 63743) || cp == 65279 ||
+	    (cp >= 65520 && cp <= 65531) || cp == 65534 || cp == 65535 ||
+	    (cp >= 917504 && cp <= 917631) || cp >= 983040
+}
+
+# The expression quoted for the message: in single quotes, or double
+# quotes if it holds a single quote and no double quote; backslash,
+# quote and control characters escaped, non-printing characters as
+# \xNN, \uNNNN or \UNNNNNNNN (s is valid UTF-8 here).
+function pyrepr(s,    q, out, i, n, c, b, len, cp, k) {
+	q = "\047"
+	if (index(s, "\047") && !index(s, "\""))
+		q = "\""
+	out = q
+	n = length(s)
+	for (i = 1; i <= n; i += len) {
+		c = substr(s, i, 1)
+		b = ORD[c]
+		len = 1
+		if (NUL && c == "\300") {
+			out = out "\\x00"
+			continue
+		}
+		if (b < 128) {
+			if (c == "\\" || c == q)
+				out = out "\\" c
+			else if (c == "\t")
+				out = out "\\t"
+			else if (b < 32 || b == 127)
+				out = out sprintf("\\x%02x", b)
+			else
+				out = out c
+			continue
+		}
+		len = b >= 240 ? 4 : b >= 224 ? 3 : 2
+		cp = b - (len == 4 ? 240 : len == 3 ? 224 : 192)
+		for (k = 1; k < len; k++)
+			cp = cp * 64 + ORD[substr(s, i + k, 1)] - 128
+		if (!nonprintable(cp))
+			out = out substr(s, i, len)
+		else if (cp < 256)
+			out = out sprintf("\\x%02x", cp)
+		else if (cp < 65536)
+			out = out sprintf("\\u%04x", cp)
+		else
+			out = out sprintf("\\U%08x", cp)
+	}
+	return out q
+}
+
+# Ends the current line of the head; checks it for the tag if it is
+# one of the first 60.
+function endline() {
+	head = head cur "\n"
+	nlines++
+	if (nlines <= 60 && !tagged) {
+		expr = spdx_expr(cur)
+		if (found)
+			tagged = 1
+	}
+	cur = ""
+}
+
+# Appends one character to the head; returns 1 once the head is full.
+function addchar(c) {
+	if (c == "\n")
+		endline()
+	else
+		cur = cur c
+	return ++nch >= 6000
+}
+
+# Decodes one record (a line without its LF): an invalid UTF-8 sequence
+# becomes U+FFFD, CR LF and CR become LF. Returns 1 once the head is full.
+function decode(s,    n, i, b, c, need, lo, hi, k, ok) {
+	n = length(s)
+	if (s !~ SPECIAL) {
+		if (nch + n >= 6000) {
+			cur = cur substr(s, 1, 6000 - nch)
+			nch = 6000
+			return 1
+		}
+		cur = cur s
+		nch += n
+		return addchar("\n")
+	}
+	for (i = 1; i <= n; ) {
+		c = substr(s, i, 1)
+		b = ORD[c]
+		if (b < 128) {
+			i++
+			if (b == 13) {
+				if (addchar("\n"))
+					return 1
+				if (i > n)
+					return 0	# CR LF
+				continue
+			}
+			if (b == 11 || b == 12 || b == 28 || b == 29 || b == 30)
+				c = "\n"
+			if (addchar(c))
+				return 1
+			continue
+		}
+		need = 0
+		lo = 128
+		hi = 191
+		if (b >= 194 && b <= 223)
+			need = 1
+		else if (b >= 224 && b <= 239) {
+			need = 2
+			if (b == 224) lo = 160
+			if (b == 237) hi = 159
+		} else if (b >= 240 && b <= 244) {
+			need = 3
+			if (b == 240) lo = 144
+			if (b == 244) hi = 143
+		}
+		ok = need > 0
+		for (k = 1; k <= need; k++) {
+			b = ORD[substr(s, i + k, 1)]
+			if (b < lo || b > hi) {
+				ok = 0
+				break
+			}
+			lo = 128
+			hi = 191
+		}
+		if (ok) {
+			c = substr(s, i, need + 1)
+			i += need + 1
+			if (c == "\302\205" || c == "\342\200\250" ||
+			    c == "\342\200\251")
+				c = "\n"
+		} else {
+			# One replacement character for the maximal invalid
+			# subpart (at least the lead byte). A lone 0xC0 byte
+			# stands for a NUL (see readhead) and is kept.
+			if (need > 0 || c != "\300" || !NUL)
+				c = "\357\277\275"
+			i += k > 1 ? k : 1
+		}
+		if (addchar(c))
+			return 1
+	}
+	return addchar("\n")
+}
+
+# Reads the head of file f; returns -1 if it cannot be read. Not every
+# awk keeps a NUL byte in a record, so when some file holds one (NUL is
+# set), tr turns each NUL into 0xC0 and each 0xC0 into 0xC1. Both bytes
+# are always a single invalid UTF-8 byte, so 0xC0 then stands only for
+# a NUL, which is likewise one character, neither white space nor a
+# line break.
+function readhead(f,    s, st, q, cmd) {
+	head = cur = ""
+	nch = nlines = tagged = 0
+	expr = ""
+	if (NUL) {
+		q = f
+		gsub(/\047/, "\047\"\047\"\047", q)
+		cmd = "tr \047\\000\\300\047 \047\\300\\301\047 < \047" q "\047"
+		while ((st = (cmd | getline s)) > 0) {
+			if (decode(s) || tagged)
+				break
+		}
+		close(cmd)
+	} else {
+		while ((st = (getline s < f)) > 0) {
+			if (decode(s) || tagged)
+				break
+		}
+		close(f)
+	}
+	if (st < 0)
+		return -1
+	if (cur != "" && !tagged)
+		endline()
+	return 0
+}
+
+BEGIN {
+	for (i = 1; i < 256; i++)
+		ORD[sprintf("%c", i)] = i
+	TAG = "SPDX-License-Identifier:"
+	MIT_NOTICE = "Permission is hereby granted, free of charge"
+	HPND_NOTICE = "Permission to use, copy, modify, distribute, and sell"
+	WSANY = ws_alt()
+	LEAD = "^(" WSANY ")+"
+	TRAIL = "(" WSANY ")+$"
+	LASTWS = "(" WSANY ")$"
+	SPECIAL = "[\200-\377\013\014\r\034\035\036]"
+	NUL = ENVIRON["CL_NUL"] == 1
+	if (ENVIRON["CL_MODE"] == "xargs") {
+		# Each path of the names, every character escaped for xargs,
+		# after /dev/null so that cat never reads standard input.
+		root = ENVIRON["CL_ROOT"]
+		print "/dev/null"
+		while ((getline line) > 0) {
+			if (substr(line, 1, 1) != "f")
+				continue
+			s = root "/" substr(line, 2)
+			out = ""
+			for (i = 1; i <= length(s); i++)
+				out = out "\\" substr(s, i, 1)
+			print out
+		}
+		exit 0
+	}
+	if (ENVIRON["CL_MODE"] == "list") {
+		# Lists the names: "f" and the name for each, then "." at the
+		# end or "e" if the list cannot be read. Lines end at LF,
+		# CR LF and CR; leading and trailing white space is dropped.
+		list = ENVIRON["CL_LIST"]
+		while ((st = (getline line < list)) > 0) {
+			m = split(line, part, "\r")
+			for (j = 1; j <= m; j++) {
+				rel = strip(part[j])
+				if (rel != "")
+					print "f" rel
+			}
+		}
+		print (st < 0 ? "e" : ".")
+		exit 0
+	}
+	# Checks the names; "u" marks a name that is not a readable file.
+	root = ENVIRON["CL_ROOT"]
+	n = bad = 0
+	while ((getline line) > 0) {
+		kind = substr(line, 1, 1)
+		rel = substr(line, 2)
+		if (kind == ".") {
+			print "check-licences: " n " files, " bad " refused"
+			exit bad ? 1 : 0
+		}
+		if (kind != "f" && kind != "u")
+			break
+		n++
+		path = root "/" rel
+		if (kind == "u" || readhead(path) < 0) {
+			print "check-licences: " rel ": cannot read " path
+			bad++
+		} else if (tagged) {
+			if (!spdx_ok(expr)) {
+				print "check-licences: " rel ": SPDX " \
+				    pyrepr(expr) " is not MIT-compatible"
+				bad++
+			}
+		} else if (!index(head, MIT_NOTICE) &&
+		    !index(head, HPND_NOTICE)) {
+			print "check-licences: " rel \
+			    ": no SPDX tag and no MIT/HPND notice"
+			bad++
+		}
+	}
+	print "check-licences: cannot read " ENVIRON["CL_LIST"] > "/dev/stderr"
+	exit 1
+}'
+
+# The names, as "f" and the name per line and then "." (or "e" if the
+# list cannot be read).
+root=$1 list=$2
+names=$(CL_LIST=$list CL_MODE=list "$AWK" "$prog") || exit 1
+# Only if some file holds a NUL is each one read through tr. One cat
+# reads them all; xargs gets every path with each character escaped.
+nul=0
+n=$(printf '%s\n' "$names" | CL_ROOT=$root CL_MODE=xargs "$AWK" "$prog" |
+    xargs cat 2>/dev/null | tr -cd '\000' | wc -c)
+if [ "$n" -gt 0 ]; then
+	nul=1
+fi
+# The shell tests each name, so that awk never opens a directory.
+set -f
+IFS='
+'
+marked=
+for l in $names; do
+	case $l in
+	f*)
+		p=$root/${l#f}
+		if [ -d "$p" ] || [ ! -r "$p" ]; then
+			l=u${l#f}
+		fi
+		;;
+	esac
+	marked=$marked$l$IFS
+done
+printf '%s' "$marked" |
+    CL_ROOT=$root CL_LIST=$list CL_NUL=$nul CL_MODE=check "$AWK" "$prog"

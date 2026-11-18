@@ -143,7 +143,7 @@ if [ "$mode" = compile ] || [ "$mode" = all ]; then
 	# A path mismatch would leave the list empty and check nothing.
 	[ -s "$OUT/linux-inputs.txt" ] ||
 	    { echo "build.sh: no Linux inputs found in the dependency files"; exit 1; }
-	python3 "$HERE/check-licences.py" "$LINUX" "$OUT/linux-inputs.txt" || exit 1
+	sh "$HERE/check-licences.sh" "$LINUX" "$OUT/linux-inputs.txt" || exit 1
 fi
 
 if [ "$mode" = link ] || [ "$mode" = all ]; then

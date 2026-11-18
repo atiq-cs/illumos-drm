@@ -7,7 +7,7 @@
 # every Linux file compiled into i915n (display included), then the MIT
 # permission notice they carry (SPDX "MIT" or the notice in full) and the HPND notice of the files
 # under it. The files are those of `inputs` (build.sh's linux-inputs.txt:
-# every Linux file the compiler read, which check-licences.py accepted);
+# every Linux file the compiler read, which check-licences.sh accepted);
 # without it, the TUs of tus.txt and display-tus.txt, i915's own headers
 # and the vendored include/ headers.
 #
