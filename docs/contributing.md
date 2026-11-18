@@ -6,8 +6,10 @@ Tests, build steps and CI checks are POSIX shell (with POSIX awk; on
 illumos `nawk`) or Rust. A new Python file is not to be invoked from a
 makefile, a check script or the workflow.
 
-`usr/src/tools/build/check-no-python.sh` enforces this. `dmake check` and
-the hosted CI job run it. It scans every tracked makefile, shell script
+`usr/src/tools/build/check-no-python.sh` enforces this. The hosted CI job
+runs it on every change, and `dmake check` runs it in a git work tree (it
+lists the tracked files with git; a build from a source archive skips
+it). It scans every tracked makefile, shell script
 and workflow file and fails on a line that runs Python or names a `.py`
 file. It also fails on a tracked Python file that is not listed in
 `usr/src/tools/build/python-generators.txt`. That file is the one list of
@@ -28,7 +30,7 @@ build, `dmake check`, `lint`, `package` or CI runs them.
 - `usr/src/tools/uapi/gen_abi.py`: `usr/src/uts/common/io/drm/drm-uapi/src/abi.rs`, compile-time
   assertions with gcc's layouts on illumos. Run by hand after the gcc
   output is regenerated:
-  `python3 usr/src/tools/uapi/gen_abi.py usr/src/tools/uapi/drm_layout.oibldofgate.out .`
+  `python3 usr/src/tools/uapi/gen_abi.py <the committed usr/src/tools/uapi/drm_layout.*.out> .`
 - `usr/src/uts/common/io/drm/drm-core/tests/edid/gen_edid.py`: the
   synthetic EDID test blobs (`rdrmnull.bin`, `hdmi-1080p.bin`,
   `dvi-1600x1200-edid13.bin`) in its own directory. Run by hand, without

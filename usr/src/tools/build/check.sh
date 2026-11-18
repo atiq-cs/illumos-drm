@@ -46,8 +46,16 @@ CC=${CC:-gcc} OUT=$out/linuxkpi sh usr/src/uts/common/io/linuxkpi/tests/host/hos
 CC=${CC:-gcc} OUT=$out/helpers sh usr/src/uts/common/io/drm_helpers/host-test.sh
 sh usr/src/test/drm-tests/test-drmadm-aliases.sh
 sh usr/src/test/drm-tests/test-check-licences.sh
-sh usr/src/tools/build/check-no-python.sh
-sh usr/src/test/drm-tests/test-check-no-python.sh
+# The no-Python guard and its test list the tracked files with git, so
+# they run only when this tree is the top of a git work tree. A build
+# from a source archive skips them (also one unpacked inside another
+# repository); the hosted CI job runs the guard on every change.
+if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then
+    sh usr/src/tools/build/check-no-python.sh
+    sh usr/src/test/drm-tests/test-check-no-python.sh
+else
+    echo "check-no-python: not a git work tree; skipped"
+fi
 CC=${CC:-gcc} sh usr/src/test/drm-tests/test-hotplug-deadline.sh
 CC=${CC:-gcc} sh usr/src/test/drm-tests/test-dirtyfb-ranges.sh
 /usr/sbin/svccfg validate usr/src/data/drm/drm-perms.xml

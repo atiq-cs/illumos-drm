@@ -2754,7 +2754,8 @@ cargo xtask kernel-check --emit | ssh root@host 'mdb -k 2>&1' | cargo xtask kern
 
 Tests, build steps and CI checks are shell or Rust; the Python generators
 that remain are run by maintainers only, and
-`usr/src/tools/build/check-no-python.sh` (in `dmake check` and CI) keeps
+`usr/src/tools/build/check-no-python.sh` (in CI, and in `dmake check`
+inside a git work tree) keeps
 Python out of the build, check and CI path. See
 [docs/contributing.md](docs/contributing.md).
 
