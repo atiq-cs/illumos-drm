@@ -10,7 +10,7 @@ mkdir -p "$out"
 sh usr/src/contrib/linux/verify-vendored.sh -n
 for pair in drm_kms:obj64 i915n:display64 i915n:headless64; do
     m=${pair%:*} d=$b/${pair%:*}/${pair#*:}
-    python3 usr/src/uts/intel/io/i915n/check-licences.py usr/src/contrib/linux "$d/linux-inputs.txt"
+    sh usr/src/uts/intel/io/i915n/check-licences.sh usr/src/contrib/linux "$d/linux-inputs.txt"
     if [ "$m" = drm_kms ]; then
         (cd "$b/$m" && /usr/bin/dmake check-gates)
     else
@@ -45,6 +45,7 @@ cmp "$out/i915n.aliases" usr/src/uts/intel/io/i915n/i915n.aliases
 CC=${CC:-gcc} OUT=$out/linuxkpi sh usr/src/uts/common/io/linuxkpi/tests/host/host-test.sh
 CC=${CC:-gcc} OUT=$out/helpers sh usr/src/uts/common/io/drm_helpers/host-test.sh
 sh usr/src/test/drm-tests/test-drmadm-aliases.sh
+sh usr/src/test/drm-tests/test-check-licences.sh
 CC=${CC:-gcc} sh usr/src/test/drm-tests/test-hotplug-deadline.sh
 CC=${CC:-gcc} sh usr/src/test/drm-tests/test-dirtyfb-ranges.sh
 /usr/sbin/svccfg validate usr/src/data/drm/drm-perms.xml
@@ -54,7 +55,7 @@ REPO=$repo
 "${CC:-gcc}" $FACADE_CHECK_FLAGS -S -o "$out/facade.s" usr/src/tools/facade/facade_layout.c
 sed -n 's/^.*@@ //p' "$out/facade.s" | tr -d '"' > "$out/facade-gcc.out"
 if [ "${RUST_TOOLCHAIN:-nightly-2026-04-16}" = system ]; then
-    "${CARGO:-cargo}" run ${CARGO_FLAGS:---locked} -j "${CARGO_BUILD_JOBS:-2}" -p xtask -- facade-check "$out/facade-gcc.out"
+    "${CARGO:-cargo}" run ${CARGO_FLAGS:---locked} --profile xtask -j "${CARGO_BUILD_JOBS:-2}" -p xtask -- facade-check "$out/facade-gcc.out"
 else
-    "${CARGO:-cargo}" +"${RUST_TOOLCHAIN:-nightly-2026-04-16}" run ${CARGO_FLAGS:---locked} -j "${CARGO_BUILD_JOBS:-2}" -p xtask -- facade-check "$out/facade-gcc.out"
+    "${CARGO:-cargo}" +"${RUST_TOOLCHAIN:-nightly-2026-04-16}" run ${CARGO_FLAGS:---locked} --profile xtask -j "${CARGO_BUILD_JOBS:-2}" -p xtask -- facade-check "$out/facade-gcc.out"
 fi

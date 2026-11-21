@@ -195,14 +195,14 @@ END_INPUTS
 done <<END_LISTS
 $inputs
 END_LISTS
-# Use the existing authoritative gate, rather than duplicating its Python
-# rules in shell. /dev/fd/0 supplies the inventory without a temporary file.
+# Use the existing authoritative gate rather than duplicating its rules.
+# /dev/fd/0 supplies the inventory without a temporary file.
 # It checks the first 6000 characters and first 60 lines for SPDX MIT
 # alternatives (rejecting AND/WITH), or an MIT/HPND permission notice.
-if [ ! -f "$repo/usr/src/uts/intel/io/i915n/check-licences.py" ]; then
-    fail 'existing check-licences.py not found'
+if [ ! -f "$repo/usr/src/uts/intel/io/i915n/check-licences.sh" ]; then
+    fail 'existing check-licences.sh not found'
 elif ! printf '%s\n' "$files" |
-    python3 "$repo/usr/src/uts/intel/io/i915n/check-licences.py" "$here" /dev/fd/0; then
+    sh "$repo/usr/src/uts/intel/io/i915n/check-licences.sh" "$here" /dev/fd/0; then
     fail 'vendored licence check'
 fi
 echo "SOURCES: $sources entries checked; pristine digests verified: $pristine_ok"

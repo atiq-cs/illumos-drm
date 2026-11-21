@@ -573,7 +573,7 @@ each (`usr/src/uts/common/io/linuxkpi/private.d/`), the kernel flags of everythi
 Bridge since facade 2.0, see *i915n with display* below), on
 it: the pin (`PIN`), the configuration (`config/`), the translation units
 (`tus.txt`, and `display-tus.txt` for the display), `build.sh`, the licence checks
-(`check-licences.py`, `gen-license.sh`) and the illumos glue
+(`check-licences.sh`, `gen-license.sh`) and the illumos glue
 (`illumos/`). `usr/src/pkg/manifests/linuxkpi.p5m` and `usr/src/pkg/manifests/i915n.p5m` package
 them. The Linux sources, including the port changes and MIT header stand-ins,
 are in `usr/src/contrib/linux`; the build uses them by default. `LINUX` may
@@ -613,7 +613,7 @@ reached through the facade 2.0 hooks (`usr/src/uts/common/drm/drm_lkms.h`).
   not imported. `verify-vendored.sh -n` checks provenance coverage and
   licences over the entire tree. The build checks every Linux file the
   compiler read
-  (`usr/src/uts/intel/io/i915n/check-licences.py`). GPL Linux headers the code includes
+  (`usr/src/uts/intel/io/i915n/check-licences.sh`). GPL Linux headers the code includes
   are MIT reimplementations under `usr/src/uts/common/io/linuxkpi/include`. The package's
   licence file lists the carried files' notices
   (`MODULE=drm_kms usr/src/uts/intel/io/i915n/gen-license.sh`).
@@ -1960,7 +1960,7 @@ the core, and refuse GPUs outside gen6 to gen9.5 with a PCH. The two
 GPL-2.0 tracepoint headers are replaced in the fetched tree by generated
 MIT no-op headers (event names only) and `intel_ips.h` by an MIT one;
 `build.sh` licence-checks every Linux file the compiler read
-(`check-licences.py`) and the package's licence file lists their
+(`check-licences.sh`) and the package's licence file lists their
 copyright lines (`gen-license.sh`). The module links `-ztype=kmod -N
 misc/drm_core -N misc/linuxkpi -N misc/drm_helpers -z defs` with no
 unresolved symbol; the three kernel symbols beyond the mapfiles of its
@@ -2712,7 +2712,7 @@ disposable guest (see its header). Since R5c the helpers build on the
 compatibility layer, so `usr/src/uts/common/io/drm_helpers/build.sh` needs `LKPI_MAPFILE` (below).
 
 The compatibility layer and i915n (R5c) build on illumos with gcc (bash,
-GNU grep and python3), using the vendored Linux sources:
+GNU grep), using the vendored Linux sources:
 
 ```sh
 export DDI_MAPFILE=<gate>/usr/src/uts/common/mapfiles/ddi.mapfile JOBS=2

@@ -131,7 +131,7 @@ if [ "$mode" = compile ] || [ "$mode" = all ]; then
 	echo "linux inputs: $(wc -l < "$OUT/linux-inputs.txt") files"
 	[ -s "$OUT/linux-inputs.txt" ] ||
 	    die "no Linux inputs found in the dependency files"
-	python3 "$I915/check-licences.py" "$LINUX" "$OUT/linux-inputs.txt" || exit 1
+	sh "$I915/check-licences.sh" "$LINUX" "$OUT/linux-inputs.txt" || exit 1
 fi
 
 if [ "$mode" = compile ] || [ "$mode" = all ]; then

@@ -56,3 +56,12 @@ codegen-units = 1
 panic = "abort"
 opt-level = 1
 
+# The host tool that `dmake check` builds and runs once (facade-check):
+# the layouts it compares are compile-time constants, so neither
+# optimisation nor debug info changes its result, only the build time.
+# Debug assertions and overflow checks stay on (inherited from dev).
+[profile.xtask]
+inherits = "dev"
+opt-level = 0
+debug = false
+
