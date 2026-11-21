@@ -22,7 +22,10 @@
 # one that does not. An expression passes if it parses, has no AND and
 # no WITH, and one of its identifiers is exactly MIT. It parses if it is
 # one or more identifiers (runs of letters, digits, ".", "+" and "-")
-# joined by OR, with balanced parentheses around sub-expressions. An
+# joined by OR, with balanced parentheses around sub-expressions, nested
+# at most 32 deep: a deeper parenthesis makes the expression unparsable
+# (no real licence expression comes near it; the limit keeps the parser
+# from exhausting the stack of an awk on a long run of parentheses). An
 # operator is a word in all upper or all lower case: OR or or, AND or
 # and, WITH or with. The same word in mixed case (Or, oR, And) is
 # neither an operator nor an identifier, so the expression does not
@@ -105,7 +108,9 @@ function operator(w,    l) {
 
 # expr: term, then any number of OR term; term: an identifier or a
 # parenthesised expr. Reads TOK[POS..NTOK]; sets HASMIT for an identifier
-# that is exactly MIT; returns 0 on a parse error.
+# that is exactly MIT; returns 0 on a parse error. A parenthesis deeper
+# than MAXDEPTH is a parse error, so the two functions never recurse
+# deeper than that on any input.
 function p_expr() {
 	if (!p_term())
 		return 0
@@ -117,13 +122,18 @@ function p_expr() {
 	return 1
 }
 
-function p_term(    w) {
+function p_term(    w, ok) {
 	if (POS > NTOK)
 		return 0
 	w = TOK[POS]
 	if (w == "(") {
+		if (DEPTH >= MAXDEPTH)
+			return 0
 		POS++
-		if (!p_expr() || POS > NTOK || TOK[POS] != ")")
+		DEPTH++
+		ok = p_expr() && POS <= NTOK && TOK[POS] == ")"
+		DEPTH--
+		if (!ok)
 			return 0
 		POS++
 		return 1
@@ -149,6 +159,7 @@ function spdx_ok(e,    k, op) {
 			return 0
 	}
 	POS = 1
+	DEPTH = 0
 	HASMIT = 0
 	return p_expr() && POS > NTOK && HASMIT
 }
@@ -363,6 +374,7 @@ BEGIN {
 	LASTWS = "(" WSANY ")$"
 	SPECIAL = "[\200-\377\013\014\r\034\035\036]"
 	NUL = ENVIRON["CL_NUL"] == 1
+	MAXDEPTH = 32
 	if (ENVIRON["CL_MODE"] == "xargs") {
 		# Each path of the names, every character escaped for xargs,
 		# after /dev/null so that cat never reads standard input.

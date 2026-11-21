@@ -133,6 +133,32 @@ printf '// SPDX-License-Identifier: GPL-2.0\n * %s\n' "$MIT_NOTICE" > "$t/tags-n
 printf '/* SPDX-License-Identifier: GPL-2.0 or MIT */\n' > "$t/drm_client.h"
 printf '/* SPDX-License-Identifier: GPL-2.0 or MIT */\n' > "$t/drm_client_event.h"
 printf '/* SPDX-License-Identifier: GPL-2.0 or MIT */\n' > "$t/drm_panic.h"
+# Each of these is refused, and a gate that did not check the part of
+# the rule named first would accept it (or name the wrong tag): WITH
+# after MIT; a mixed-case word as the last OR operand; an identifier
+# that only starts with MIT; an identifier where the closing parenthesis
+# should be; a character outside the identifier alphabet; a failing tag
+# cut short by the end of the head after an accepted one; two failing
+# tags on lines that end in a form feed, so in one record, where the
+# first one is named.
+printf 'SPDX-License-Identifier: MIT with GPL\n' > "$t/rev-with-after-mit.c"
+printf 'SPDX-License-Identifier: MIT OR And\n' > "$t/rev-mixed-last.c"
+printf 'SPDX-License-Identifier: MITx\n' > "$t/rev-mit-prefix.c"
+printf 'SPDX-License-Identifier: (MIT GPL\n' > "$t/rev-unclosed.c"
+printf 'SPDX-License-Identifier: MIT OR GPL/AND\n' > "$t/rev-slash.c"
+{ printf 'SPDX-License-Identifier: MIT\n'; xs 5943; printf 'SPDX-License-Identifier: GPL\n'; } > "$t/rev-cut-after-ok.c"
+printf 'SPDX-License-Identifier: MIT\nSPDX-License-Identifier: GPL\fSPDX-License-Identifier: Apache-2.0\n' > "$t/rev-two-failing.c"
+# Parentheses nest at most 32 deep. Deeper is not parsed, also in an
+# expression long enough to fill the head, which must give the normal
+# refusal and not exhaust the awk.
+rep() {
+	"$AWK" -v c="$1" -v n="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%s", c }'
+}
+printf 'SPDX-License-Identifier: %sMIT%s\n' "$(rep '(' 32)" "$(rep ')' 32)" > "$t/depth-32.c"
+printf 'SPDX-License-Identifier: %sMIT%s\n' "$(rep '(' 33)" "$(rep ')' 33)" > "$t/depth-33.c"
+printf 'SPDX-License-Identifier: %sGPL OR (MIT)%s\n' "$(rep '(' 31)" "$(rep ')' 31)" > "$t/depth-32-inner.c"
+printf 'SPDX-License-Identifier: %sMIT%s\n' "$(rep '(' 3000)" "$(rep ')' 3000)" > "$t/depth-3000.c"
+printf 'SPDX-License-Identifier: %s\n' "$(rep '(' 6000)" > "$t/depth-open.c"
 
 # Runs the check on the list in file $1; sets out and st.
 run() {
@@ -233,6 +259,19 @@ one tags-notice.c 1 "SPDX 'GPL-2.0' is not MIT-compatible"
 one drm_client.h 0 ''
 one drm_client_event.h 0 ''
 one drm_panic.h 0 ''
+one rev-with-after-mit.c 1 "SPDX 'MIT with GPL' is not MIT-compatible"
+one rev-mixed-last.c 1 "SPDX 'MIT OR And' is not MIT-compatible"
+one rev-mit-prefix.c 1 "SPDX 'MITx' is not MIT-compatible"
+one rev-unclosed.c 1 "SPDX '(MIT GPL' is not MIT-compatible"
+one rev-slash.c 1 "SPDX 'MIT OR GPL/AND' is not MIT-compatible"
+one rev-cut-after-ok.c 1 "SPDX 'GPL' is not MIT-compatible"
+one rev-two-failing.c 1 "SPDX 'GPL' is not MIT-compatible"
+one depth-32.c 0 ''
+one depth-32-inner.c 0 ''
+one depth-33.c 1 "SPDX '$(rep '(' 33)MIT$(rep ')' 33)' is not MIT-compatible"
+# The head ends after 6000 characters, so 2972 of the closing parentheses.
+one depth-3000.c 1 "SPDX '$(rep '(' 3000)MIT$(rep ')' 2972)' is not MIT-compatible"
+one depth-open.c 1 "SPDX '$(rep '(' 5975)' is not MIT-compatible"
 
 # Every case above again, as one list. nul.c is in it, so every file is
 # read the way files are read when one of them holds a NUL, and the
