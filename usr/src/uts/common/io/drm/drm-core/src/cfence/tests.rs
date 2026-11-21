@@ -916,6 +916,40 @@ fn detach_destroys_fences_parked_by_another_domain() {
     drop(other);
 }
 
+/// Teardown across a nesting that leaves the first domain: a device's
+/// array holds the last reference to an array of a second device, which
+/// holds the last reference to a fence of the first. The first device's
+/// detach check destroys its array and parks the second's, whose member
+/// of the first device is still live, so that check refuses; once the
+/// second device has drained (parking the member back on the first), the
+/// first device's check succeeds. The refusal is transient, and nothing is
+/// freed while referenced.
+#[test]
+fn detach_refuses_while_a_nested_member_waits_on_another_domain() {
+    let dev = domain();
+    let other = domain();
+    let inner = Fence::new(&dev, dev.alloc_contexts(1), 1, &sleep()).unwrap();
+    let mut v = crate::kvec::KVec::new();
+    v.push(inner.clone(), &sleep()).unwrap();
+    let mid = Fence::array(&other, v, other.alloc_contexts(1), 1, false, &sleep()).unwrap();
+    let mut w = crate::kvec::KVec::new();
+    w.push(mid.clone(), &sleep()).unwrap();
+    let outer = Fence::array(&dev, w, dev.alloc_contexts(1), 1, false, &sleep()).unwrap();
+    inner.signal(Ctx::Sleep(&sleep()));
+    assert!(outer.is_signaled());
+    inner.put(Ctx::Sleep(&sleep()));
+    mid.put(Ctx::Sleep(&sleep()));
+    outer.put(Ctx::Atomic(&atomic()));
+    assert!(FenceDomain::settle(&dev, &sleep()).is_err(), "the member of the first device is still live");
+    assert_eq!(other.stats.live()[2], 1, "the second device's array waits on its list");
+    assert_eq!(FenceDomain::settle(&other, &sleep()), Ok(()));
+    assert_eq!(dev.stats.live()[0], 1, "the member waits on the first device's list");
+    assert_eq!(FenceDomain::settle(&dev, &sleep()), Ok(()), "the retried detach check succeeds");
+    assert_eq!(dev.published_live(), [0; 8]);
+    assert_eq!(other.published_live(), [0; 8]);
+    assert_eq!((KArc::strong_count(&dev), KArc::strong_count(&other)), (1, 1));
+}
+
 struct P(*mut f::dma_fence);
 // SAFETY: the fences are thread-safe.
 unsafe impl Send for P {}
