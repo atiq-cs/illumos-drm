@@ -51,8 +51,11 @@
 //!   [`FenceDomain::publish`]). [`Fence::put_for`] applies this for a caller
 //!   that acts for one domain; a fence dropping the fences it holds applies
 //!   it with its own domain, both when it is destroyed and when a signalled
-//!   chain point lets go of its links. Parking needs no memory and no lock
-//!   (see [`crate::defer`]), so the rule holds in every context.
+//!   chain point lets go of its links. Pushing onto the list needs no
+//!   memory and no lock (see [`crate::defer`]); scheduling the drain then
+//!   attempts a no-sleep allocation and dispatch, which every context may
+//!   do. If that fails, the fence waits on the list for that domain's next
+//!   push, barrier, quiesce or (for a device) thread-context entry point.
 //!
 //! # Callbacks
 //!
@@ -425,8 +428,9 @@ impl FenceDomain {
     /// that change the counters (sync object, sync file and PRIME ioctls,
     /// closes, detach), by a drain after its releases, and by the release
     /// of a proxy whose core fence belongs to another domain than the one
-    /// the release runs for, when it destroyed that fence or removed its
-    /// relay from it (`cfence::release`). A fence of another domain that
+    /// the release runs for, when it destroyed that fence or the proxy's
+    /// relay had been armed (removed by the release, or run before it)
+    /// (`cfence::release`). A fence of another domain that
     /// any other destroyer meets (an array member, a chain link, a sync
     /// object's fence) is not destroyed in passing but parked on its own
     /// domain, so that its drain publishes it (see the module
@@ -498,7 +502,14 @@ impl FenceDomain {
     ///
     /// A fence of this domain that another domain's destruction parked
     /// here holds a reference to the domain until this drain destroys it,
-    /// so it is either destroyed here or makes the detach fail.
+    /// so it is either destroyed here or makes the detach fail. Conversely
+    /// a fence of this domain held (through a nesting of arrays) by a
+    /// fence parked on another domain stays live until that domain's drain
+    /// has run and parked it back here: the detach is refused until the
+    /// drains of the other domains involved have run, possibly several
+    /// times for deeper nestings, and a retry succeeds after that. A
+    /// failed dispatch on another domain with no later activity there can
+    /// delay that indefinitely; nothing is freed while referenced.
     #[cfg(not(test))]
     pub fn quiesce(this: &KArc<FenceDomain>, ctx: &Sleepable) -> Result<(), [u64; 8]> {
         this.tq.wait(ctx);
@@ -1451,10 +1462,13 @@ impl Worklist {
                 };
                 // SAFETY: as above. DONE is published before the reference
                 // is dropped, and the owner's handle keeps the node alive for
-                // remove_callback.
+                // remove_callback. The counter is decremented before DONE
+                // (a release store), so that a remove_callback that waited
+                // for this callback (an acquire load of DONE) and then
+                // publishes the domain sees the decrement.
                 unsafe {
-                    (*h.as_ptr()).state.store(CB_DONE, Ordering::Release);
                     SyncStats::dec(&f.inner().domain.stats.callbacks);
+                    (*h.as_ptr()).state.store(CB_DONE, Ordering::Release);
                     ((*h.as_ptr()).release)(h);
                 }
                 if let Some(n) = next {

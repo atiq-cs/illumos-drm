@@ -886,6 +886,45 @@ fn removing_a_relay_publishes_the_core_fence_domain() {
     assert_eq!(dev.publishes(), before + 2);
 }
 
+/// Two proxies of one device fence (the second made from the first's core
+/// fence), the first armed. Signalling the first runs its relay, which
+/// changes the device's callback counter in the signaller's context, which
+/// publishes nothing of the device. Releasing that proxy while the other
+/// keeps the core fence finds the relay run (nothing to remove) and
+/// destroys nothing, and must still publish the device.
+#[test]
+fn releasing_a_proxy_whose_relay_ran_publishes_the_core_fence_domain() {
+    let _serial = relay_tests();
+    let dev = domain();
+    let module = domain();
+    let core = Fence::new(&dev, dev.alloc_contexts(1), 1, &sleep()).unwrap();
+    let p1 = proxy(core, &module);
+    // SAFETY: a live proxy.
+    let p2 = proxy(unsafe { core_fence(p1) }.unwrap(), &module);
+    assert!(!p1.is_null() && !p2.is_null());
+    // SAFETY: a live proxy.
+    unsafe { enable_sw_signaling(p1) };
+    dev.publish();
+    assert_eq!(dev.published_live()[1], 1, "the relay is published as a callback");
+    let before = dev.publishes();
+    // SAFETY: live proxies; the test gives up p1's only reference.
+    unsafe {
+        signal(p1, None);
+        assert_eq!(dev.stats.live()[1], 0, "the relay ran");
+        put(p1, Ctx::Sleep(&sleep()), &module);
+    }
+    module.drain(&sleep());
+    // Nothing of the device was parked, so its drain changes nothing.
+    dev.drain(&sleep());
+    assert_eq!(dev.stats.live()[0], 1, "the other proxy keeps the core fence");
+    assert_eq!(dev.published_live(), dev.stats.live(), "the relay's change is published");
+    assert_eq!(dev.publishes(), before + 1, "once");
+    // SAFETY: as above.
+    unsafe { put(p2, Ctx::Sleep(&sleep()), &module) };
+    assert_eq!(dev.published_live(), [0; 8]);
+    assert_eq!(dev.publishes(), before + 2);
+}
+
 /// Teardown with a fence parked across domains: a device's array, parked
 /// for its drain, holds the last reference to a fence of a second device.
 /// The first device's detach check destroys the array and parks that fence
@@ -922,8 +961,9 @@ fn detach_destroys_fences_parked_by_another_domain() {
 /// detach check destroys its array and parks the second's, whose member
 /// of the first device is still live, so that check refuses; once the
 /// second device has drained (parking the member back on the first), the
-/// first device's check succeeds. The refusal is transient, and nothing is
-/// freed while referenced.
+/// first device's check succeeds. The refusal lasts until the other
+/// domain's drain has run (for this three-level nesting, one retry after
+/// it), and nothing is freed while referenced.
 #[test]
 fn detach_refuses_while_a_nested_member_waits_on_another_domain() {
     let dev = domain();

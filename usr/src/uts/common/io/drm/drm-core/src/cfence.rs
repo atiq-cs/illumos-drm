@@ -74,8 +74,11 @@
 //! publishes afterwards. A proxy's core fence may belong to another (a
 //! device's, from `drm_illumos_fence_create`): the release then destroys
 //! that fence itself if it held the last reference and publishes that
-//! domain once if the destruction or the removal of the relay changed its
-//! counters. Fences of yet another domain that the destruction meets are
+//! domain once if the destruction or the proxy's relay changed its
+//! counters: the relay is a callback on the core fence, whose counter
+//! changes whether the release removes it or it ran before (in the
+//! signaller's context, which publishes nothing of that domain). The release
+//! of an unarmed proxy that only drops a reference publishes nothing. Fences of yet another domain that the destruction meets are
 //! parked on their own domains, as [`crate::fence`] describes.
 //!
 //! The logic is tested on the host with mock ops and real threads
@@ -796,22 +799,30 @@ pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable, on: &FenceDomai
             cf.set_origin(0);
         }
         if let Some(core) = take_core(fence) {
-            // Whether removing the relay changed the core fence's counters
-            // (its domain's `callbacks`).
-            let mut removed = false;
+            // Whether the relay was armed: then it changed the core fence's
+            // `callbacks` counter, once, either here (removed before it
+            // ran) or when it ran, in the signaller's context, which
+            // publishes nothing of the core fence's domain.
+            let mut armed = false;
             if let (Some(r), Some(cf)) = (&core.relay, core.fence())
                 && core.relayed.load(Ordering::Acquire)
             {
+                armed = true;
                 // Waits for a relay that runs now on another thread: the
                 // release of a proxy with an armed relay runs only on the
-                // task queue (see put), and the relay never releases.
+                // task queue (see put), and the relay never releases. A
+                // relay the signaller has taken off the list counts as
+                // running (Fence::mark_signaled), and its counter is
+                // decremented before it is marked done, so after this
+                // returns the decrement is visible to the publish below.
                 #[cfg(test)]
                 let before = r.has_run();
-                removed = cf.remove_callback(r, ctx);
+                let removed = cf.remove_callback(r, ctx);
                 #[cfg(test)]
                 if !removed && !before {
                     hooks::RELEASE_FOUND_RUNNING.fetch_add(1, Ordering::SeqCst);
                 }
+                let _ = removed;
             }
             if let Some(f) = (*core.fence.get()).take() {
                 // A core fence of another domain than `on` (a proxy of a
@@ -819,9 +830,10 @@ pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable, on: &FenceDomai
                 // counters that `on` does not publish. This release acts
                 // for that domain: it destroys the fence here if this was
                 // its last reference, then publishes the domain once if the
-                // destruction or the relay's removal changed its counters.
-                // A put that only drops a reference (another proxy of the
-                // fence holds one) publishes nothing. Fences of a third
+                // destruction or the relay (removed here, or run before)
+                // changed its counters. A put of an unarmed proxy that only
+                // drops a reference (another proxy of the fence holds one)
+                // publishes nothing. Fences of a third
                 // domain that the destruction meets (array members) are
                 // parked on their own domains, whose drains publish them
                 // (FenceInner's drop). A same-domain fence (a native
@@ -832,7 +844,7 @@ pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable, on: &FenceDomai
                 let other = (!ptr::eq(&**f.domain(), on)).then(|| f.domain().clone());
                 let destroyed = f.put_destroys(ctx);
                 if let Some(d) = other
-                    && (destroyed || removed)
+                    && (destroyed || armed)
                 {
                     d.publish();
                 }
