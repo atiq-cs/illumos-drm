@@ -193,11 +193,37 @@ for call in "sh $regen_base" "sh ./$regen_base" "sh x/./$regen_base" \
 	expect_fail "basename as: $call" "check-no-python: $chk:$(lines "$chk"): $names_msg"
 done
 
-for call in "sh pre+$regen_base" "sh re$regen_base" "cat $regen_base.in"; do
+# One case for each character class on each side of the name.
+for call in "sh pre+$regen_base" "sh re$regen_base" "cat $regen_base.in" \
+    "sh X$regen_base" "sh 1$regen_base" "sh _$regen_base" "sh .$regen_base" \
+    "sh my-$regen_base" "cat ${regen_base}X" "cat ${regen_base}x" \
+    "cat ${regen_base}1" "cat ${regen_base}_" "cat ${regen_base}+x" \
+    "cat ${regen_base}-old"; do
 	new_case
 	printf '%s\n' "$call" >> "$c/$chk"
 	expect_pass "not the basename: $call"
 done
+
+# A make command prefix before the name is not part of it.
+for prefix in + - @ -@ @+; do
+	new_case
+	printf 'regen:\n\t%s%s\n' "$prefix" "$regen_base" >> "$c/$mk"
+	expect_fail "make recipe with prefix $prefix" "check-no-python: $mk:$(lines "$mk"): $names_msg"
+done
+
+# Two listed scripts: a names line for one does not hide the other on the
+# same line, and both may be allowed together.
+new_case
+printf '%s -c 1\n' "$py" > "$c/second.sh"
+printf 'script second.sh\nnames %s second.sh\n' "$chk" >> "$c/$list"
+printf 'echo second.sh; sh %s\n' "$regen" >> "$c/$chk"
+expect_fail "allowed basename beside a forbidden one" "check-no-python: $chk:$(lines "$chk"): $names_msg"
+
+new_case
+printf '%s -c 1\n' "$py" > "$c/second.sh"
+printf 'script second.sh\nnames %s second.sh\nnames %s %s\n' "$chk" "$chk" "$regen_base" >> "$c/$list"
+printf 'sh %s; sh second.sh\n' "$regen_base" >> "$c/$chk"
+expect_pass "two allowed basenames on one line"
 
 # A "names" line allows one file to contain the basename.
 new_case
@@ -212,6 +238,10 @@ expect_fail "names line for a file that is not tracked" "usr/src/tools/missing.s
 new_case
 printf 'names %s %s\n' "$chk" "$regen_base" >> "$c/$list"
 expect_fail "names line for a file without the basename" "$chk no longer names $regen_base"
+
+new_case
+printf 'names %s other.sh\n' "$chk" >> "$c/$list"
+expect_fail "names line for a basename of no listed script" "other.sh is not the name of a listed script"
 
 # The wiring: the real check.sh runs the guard and its test under the
 # .git condition. No other test exercises it, so this checks its text.

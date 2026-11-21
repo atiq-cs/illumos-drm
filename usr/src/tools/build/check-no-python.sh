@@ -27,9 +27,12 @@
 # python-generators.txt allows to run Python as a whole file name: not
 # next to a letter, digit, "_", ".", "-" or "+" (generate.sh,
 # ./generate.sh, "$(dirname "$0")/generate.sh" and any other directory
-# before it all count; regenerate.sh and generate.sh.in do not). A
-# "names <file> <basename>" line of the list allows one scanned file to
-# contain that basename, for a different script of the same name.
+# before it all count; regenerate.sh and generate.sh.in do not). The
+# make command prefixes "+", "-" and "@" at the start of a word are not
+# part of a name: a recipe line "+generate.sh" counts. Every listed
+# basename is looked for on every line. A "names <file> <basename>" line
+# of the list allows one scanned file to contain that basename, for a
+# different script of the same name.
 #
 # Not seen: a helper that is run or sourced under a name in none of
 # these classes (helper.txt, say), and an interpreter whose name is
@@ -133,23 +136,30 @@ function basename(p) {
 	return p
 }
 
-# The basename of a regeneration script that line s contains as a whole
-# file name (not next to a letter, digit, "_", ".", "-" or "+"), or "".
-# No path is looked at: any directory before the name counts.
-function script_in(s,    b, t, p, off, e) {
-	for (b in SCRIPTBASE) {
-		t = s
-		off = 0
-		while ((p = index(t, b)) > 0) {
-			e = off + p + length(b)
-			if ((off + p == 1 || substr(s, off + p - 1, 1) !~ /[A-Za-z0-9_.+-]/) &&
-			    substr(s, e, 1) !~ /[A-Za-z0-9_.+-]/)
-				return b
-			t = substr(t, p + 1)
-			off += p
+# Whether line s contains b as a whole file name: not next to a letter,
+# digit, "_", ".", "-" or "+". A run of the make command prefixes
+# "+", "-" and "@" that starts a word is not part of a name:
+# "<tab>+generate.sh" counts, "pre+generate.sh" does not. No path is
+# looked at: any directory before the name counts.
+function has_name(s, b,    t, p, off, q, e, j) {
+	t = s
+	off = 0
+	while ((p = index(t, b)) > 0) {
+		q = off + p
+		e = q + length(b)
+		if (substr(s, e, 1) !~ /[A-Za-z0-9_.+-]/) {
+			if (q == 1 || substr(s, q - 1, 1) !~ /[A-Za-z0-9_.+-]/)
+				return 1
+			j = q - 1
+			while (j >= 1 && substr(s, j, 1) ~ /[@+-]/)
+				j--
+			if (j < q - 1 && (j == 0 || substr(s, j, 1) ~ /[ \t]/))
+				return 1
 		}
+		t = substr(t, p + 1)
+		off += p
 	}
-	return ""
+	return 0
 }
 
 # Scans one file; with only_python set, returns whether a non-comment
@@ -179,8 +189,9 @@ function scan(f, only_python,    line, n, r, hit, k, found) {
 		}
 		if (only_python)
 			continue
-		k = script_in(line)
-		if (k != "") {
+		for (k in SCRIPTBASE) {
+			if (!has_name(line, k))
+				continue
 			if ((f SUBSEP k) in NAMES)
 				NAMESEEN[f, k] = 1
 			else

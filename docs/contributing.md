@@ -20,7 +20,9 @@ directories. The match is lexical: a line that is not a comment fails
 when it names a Python interpreter or a `.py` file, also in a message or
 other plain text, or when it contains the basename of an allowed
 regeneration script (`generate.sh`) as a whole file name, whatever
-directory comes before it. It also fails on a tracked Python file that
+directory comes before it: not next to a letter, digit, `_`, `.`, `-` or
+`+`, except that a `+`, `-` or `@` starting a word (a make command
+prefix) does not count as part of the name. It also fails on a tracked Python file that
 is not listed in `usr/src/tools/build/python-generators.txt`. That file
 is the one list of the generators below, of the scripts allowed to run
 them, and of the scanned files allowed to contain such a basename
