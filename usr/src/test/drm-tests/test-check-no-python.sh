@@ -211,6 +211,18 @@ for prefix in + - @ -@ @+; do
 	expect_fail "make recipe with prefix $prefix" "check-no-python: $mk:$(lines "$mk"): $names_msg"
 done
 
+# The same for an interpreter: "-" before it is a make prefix at the
+# start of a word, and part of another name elsewhere.
+for prefix in + - @ -@ @-; do
+	new_case
+	printf 'regen:\n\t%s%s -c 1\n' "$prefix" "$py" >> "$c/$mk"
+	expect_fail "make recipe running Python with prefix $prefix" "check-no-python: $mk:$(lines "$mk"): names Python"
+done
+
+new_case
+printf 'echo my-%s-tool x-%s\n' "$py" "$py" >> "$c/$chk"
+expect_pass "interpreter name inside another name"
+
 # Two listed scripts: a names line for one does not hide the other on the
 # same line, and both may be allowed together.
 new_case

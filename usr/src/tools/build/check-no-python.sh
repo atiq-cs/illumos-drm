@@ -124,9 +124,12 @@ function is_comment(s) {
 	return s ~ /^[ \t]*#/
 }
 
-# The first match of a Python interpreter or a .py file in s, or "".
+# The first match of a Python interpreter or a .py file in s, or "". An
+# interpreter name does not count next to a letter, digit, "_", "." or
+# "-", except after a run of the make command prefixes "+", "-" and
+# "@" that starts a word: a recipe line "-python3 x" counts.
 function python_in(s) {
-	if (match(s, PYRE) || match(s, DOTPY))
+	if (match(s, PYRE) || match(s, PYPRE) || match(s, DOTPY))
 		return substr(s, RSTART, RLENGTH)
 	return ""
 }
@@ -214,6 +217,7 @@ function first_line(f,    line) {
 
 BEGIN {
 	PYRE = "(^|[^A-Za-z0-9_.-])pyth" "on[0-9.]*([^A-Za-z0-9_.-]|$)"
+	PYPRE = "(^|[ \t])[@+-]+pyth" "on[0-9.]*([^A-Za-z0-9_.-]|$)"
 	DOTPY = "[.]p" "y([^A-Za-z0-9_]|$)"
 	# Files without a suffix that are documentation, not scanned.
 	DOCS = "^(README.*|LICENSE.*|COPYING.*|SOURCES|PIN)$"
