@@ -3,30 +3,48 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright 2026 The illumos-drm authors
 #
-# Checks that nothing the build, the checks or CI run starts Python
+# Checks that the build, the checks and CI do not start Python
 # (docs/contributing.md):
 #
 #   check-no-python.sh [repository root]
 #
-# Scanned: every tracked makefile (Makefile*, *.mk, Targetdirs), every
-# tracked shell script (*.sh, *.ksh, *.bash, and any executable file with
-# a "#!" line), which includes myenv.sh and every script a makefile,
-# check.sh or a CI step runs, and the workflow files under
-# .forgejo/workflows. A line that is not a comment fails when it names a
-# Python interpreter (python, python3, python3.9, a path ending in one)
-# or a .py file, or names one of the regeneration scripts that
-# usr/src/tools/build/python-generators.txt allows to run Python.
+# Scanned, among the tracked files (symbolic links are classified by
+# their own name and read through; links to directories are not
+# followed):
 #
-# python-generators.txt is the one list of the Python files and of
-# those regeneration scripts. A tracked .py file or executable Python
-# script not on it fails; so does a listed file that is not tracked and
-# a listed script that no longer runs Python. The listed scripts
-# themselves are not scanned.
+#   makefiles and make fragments: Makefile*, makefile*, GNUmakefile*,
+#     Targetdirs, *.mk, *.mak, *.inc, *.am;
+#   shell scripts: *.sh, *.ksh, *.bash, and any file whose first line
+#     starts with "#!", whatever its mode;
+#   everything under .forgejo/;
+#   every file without a suffix, except the documentation names listed
+#     in DOCS below.
+#
+# A line that is not a comment fails when it names a Python interpreter
+# (python, python3, python3.9, a path ending in one) or a .py file, or
+# names one of the regeneration scripts that python-generators.txt allows
+# to run Python, by its path or any trailing part of it (generate.sh,
+# ./generate.sh, uapi/generate.sh, $ROOT/usr/src/tools/uapi/generate.sh),
+# but not a same-named script in another directory.
+#
+# Not seen: a helper that is run or sourced under a name in none of
+# these classes (helper.txt, say), and an interpreter whose name is
+# assembled at run time or passed in from the environment ($PYTHON).
+# The check is meant to catch accidents and plain additions, not a
+# deliberate evasion.
+#
+# usr/src/tools/build/python-generators.txt is the one list of the
+# Python files and of those regeneration scripts. A tracked .py file or
+# Python "#!" script not on it fails; so does a listed file that is not
+# tracked and a listed script that no longer runs Python. The listed
+# scripts themselves are not scanned.
 #
 # Prints every problem with its file and line and exits 1 if there is
-# one. The file list comes from git; outside a git work tree, or below its
-# top level, the check fails. POSIX sh and awk in the C locale; nawk is
-# used where it exists (on illumos /usr/bin/awk may be the old awk).
+# one. The file list comes from git; outside a git work tree, below its
+# top level, when git fails, or for a name that git still quotes (a
+# control character, '"' or '\'), the check fails. POSIX sh and awk in
+# the C locale; nawk is used where it exists (on illumos /usr/bin/awk
+# may be the old awk).
 
 set -eu
 
@@ -60,7 +78,7 @@ if [ -n "$prefix" ]; then
 	echo "check-no-python: $ROOT is not the top of its git work tree" >&2
 	exit 1
 fi
-if ! git ls-files -s > "$TMP/files" 2>"$TMP/git.err"; then
+if ! git -c core.quotePath=false ls-files -s > "$TMP/files" 2>"$TMP/git.err"; then
 	echo "check-no-python: cannot list the tracked files:" >&2
 	cat "$TMP/git.err" >&2
 	exit 1
@@ -74,7 +92,17 @@ if [ ! -f "$LIST" ]; then
 	exit 1
 fi
 
-LIST=$LIST FILES=$TMP/files "$AWK" '
+# The tracked symbolic links that point to a directory (awk cannot tell,
+# and some awks stop on reading a directory).
+"$AWK" '/^120000 / { sub(/^[^\t]*\t/, ""); print }' "$TMP/files" > "$TMP/links"
+: > "$TMP/linkdirs"
+while IFS= read -r p; do
+	if [ -d "$p" ]; then
+		printf '%s\n' "$p" >> "$TMP/linkdirs"
+	fi
+done < "$TMP/links"
+
+LIST=$LIST FILES=$TMP/files LINKDIRS=$TMP/linkdirs "$AWK" '
 function problem(s) {
 	print "check-no-python: " s
 	nprob++
@@ -94,6 +122,54 @@ function python_in(s) {
 function basename(p) {
 	sub(/.*\//, "", p)
 	return p
+}
+
+# Whether the path token t names the regeneration script k: after a
+# leading variable ($ROOT, ${ROOT}, $(ROOT)) and leading "." and ".."
+# components, the components of t are the last ones of k; a component
+# with a variable in it matches any one.
+function names(t, k,    nt, tc, nk, kc, i, j, first) {
+	nt = split(t, tc, "/")
+	nk = split(k, kc, "/")
+	first = 1
+	while (first <= nt && (tc[first] == "" || tc[first] == "." || tc[first] == ".." ||
+	    (first == 1 && substr(tc[first], 1, 1) == "$")))
+		first++
+	if (first > nt || nt - first + 1 > nk)
+		return 0
+	j = nk
+	for (i = nt; i >= first; i--) {
+		if (tc[i] == "" || tc[i] == ".")
+			continue
+		if (j < 1)
+			return 0
+		if (index(tc[i], "$") == 0 && tc[i] != kc[j])
+			return 0
+		j--
+	}
+	return 1
+}
+
+# The regeneration script that line s names, or "".
+function script_in(s,    k, b, t, p, off, e, j) {
+	for (k in SCRIPT) {
+		b = basename(k)
+		t = s
+		off = 0
+		while ((p = index(t, b)) > 0) {
+			e = off + p + length(b)
+			if (substr(s, e, 1) !~ /[A-Za-z0-9_.-]/) {
+				j = off + p - 1
+				while (j >= 1 && substr(s, j, 1) ~ /[A-Za-z0-9_.\/${}()-]/)
+					j--
+				if (names(substr(s, j + 1, e - j - 1), k))
+					return k
+			}
+			t = substr(t, p + 1)
+			off += p
+		}
+	}
+	return ""
 }
 
 # Scans one file; with only_python set, returns whether a non-comment
@@ -123,10 +199,9 @@ function scan(f, only_python,    line, n, r, hit, k, found) {
 		}
 		if (only_python)
 			continue
-		for (k in SCRIPT) {
-			if (index(line, k) > 0 || index(line, SHORT[k]) > 0)
-				problem(f ":" n ": names " k ", which runs Python: " line)
-		}
+		k = script_in(line)
+		if (k != "")
+			problem(f ":" n ": names " k ", which runs Python: " line)
 	}
 	if (r < 0)
 		problem(f ": cannot read")
@@ -145,8 +220,11 @@ function first_line(f,    line) {
 BEGIN {
 	PYRE = "(^|[^A-Za-z0-9_.-])pyth" "on[0-9.]*([^A-Za-z0-9_.-]|$)"
 	DOTPY = "[.]p" "y([^A-Za-z0-9_]|$)"
+	# Files without a suffix that are documentation, not scanned.
+	DOCS = "^(README.*|LICENSE.*|COPYING.*|SOURCES|PIN)$"
 	list = ENVIRON["LIST"]
 	files = ENVIRON["FILES"]
+	linkdirs = ENVIRON["LINKDIRS"]
 	nprob = 0
 
 	n = 0
@@ -163,8 +241,6 @@ BEGIN {
 			npy++
 		} else {
 			SCRIPT[w[2]] = n
-			SHORT[w[2]] = w[2]
-			sub(/^usr\/src\//, "", SHORT[w[2]])
 			nscr++
 		}
 	}
@@ -172,29 +248,35 @@ BEGIN {
 		problem(list ": cannot read")
 	close(list)
 
+	while ((getline line < linkdirs) > 0)
+		LINKDIR[line] = 1
+	close(linkdirs)
+
 	nf = 0
 	while ((getline line < files) > 0) {
 		t = index(line, "\t")
 		mode = substr(line, 1, 6)
 		path = substr(line, t + 1)
-		if (mode != "100644" && mode != "100755")
+		if (mode != "100644" && mode != "100755" && mode != "120000")
+			continue
+		if (substr(path, 1, 1) == "\"") {
+			problem(path ": git quotes this name (a control character, a quote or a backslash); it cannot be checked")
+			continue
+		}
+		if (path in LINKDIR)
 			continue
 		TRACKED[path] = 1
 		F[++nf] = path
-		M[nf] = mode
 	}
 	close(files)
 
-	nmk = nsh = nwf = 0
+	nmk = nsh = nci = nother = 0
 	for (i = 1; i <= nf; i++) {
 		f = F[i]
 		b = basename(f)
-		shebang = ""
-		if (M[i] == "100755") {
-			shebang = first_line(f)
-			if (shebang !~ /^#!/)
-				shebang = ""
-		}
+		shebang = first_line(f)
+		if (shebang !~ /^#!/)
+			shebang = ""
 		if (b ~ /[.]py$/ || (shebang != "" && python_in(shebang) != "" && b !~ /[.](sh|ksh|bash)$/)) {
 			if (!(f in PY))
 				problem(f ": Python file not listed in " list)
@@ -202,14 +284,17 @@ BEGIN {
 		}
 		if (f in SCRIPT)
 			continue
-		if (b ~ /^Makefile/ || b ~ /[.]mk$/ || b == "Targetdirs") {
+		if (b ~ /^(Makefile|makefile|GNUmakefile)/ || b == "Targetdirs" || b ~ /[.](mk|mak|inc|am)$/) {
 			nmk++
 			scan(f, 0)
-		} else if (f ~ /^[.]forgejo\/workflows\/[^\/]*[.]ya?ml$/) {
-			nwf++
+		} else if (f ~ /^[.]forgejo\//) {
+			nci++
 			scan(f, 0)
 		} else if (b ~ /[.](sh|ksh|bash)$/ || shebang != "") {
 			nsh++
+			scan(f, 0)
+		} else if (b !~ /.[.]/ && b !~ DOCS) {
+			nother++
 			scan(f, 0)
 		}
 	}
@@ -222,15 +307,16 @@ BEGIN {
 		else if (!scan(p, 1))
 			problem(list ":" SCRIPT[p] ": " p " runs no Python; remove it from the list")
 	}
-	if (nwf == 0)
-		problem("no workflow file under .forgejo/workflows")
+	if (nci == 0)
+		problem("no file under .forgejo")
 	if (nprob > 0) {
 		print "check-no-python: " nprob " problem(s)"
 		exit 1
 	}
 	printf "check-no-python: no Python in the build, check or CI path " \
-	    "(%d makefiles, %d shell scripts, %d workflow files scanned; " \
+	    "(%d makefiles and fragments, %d shell scripts, %d CI files, " \
+	    "%d other files without a suffix scanned; " \
 	    "%d Python generators and %d regeneration scripts listed)\n",
-	    nmk, nsh, nwf, npy, nscr
+	    nmk, nsh, nci, nother, npy, nscr
 }
 ' </dev/null

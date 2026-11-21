@@ -44,7 +44,8 @@ base=$tmp/base
 mkdir "$base"
 files="$guard $list $mk $mk2 $chk $wf myenv.sh $(awk '$1 == "py" || $1 == "script" { print $2 }' "$repo/$list")"
 # shellcheck disable=SC2086
-(cd "$repo" && tar cf - $files) | (cd "$base" && tar xf -)
+(cd "$repo" && tar cf "$tmp/base.tar" $files) || fail "cannot copy the files"
+(cd "$base" && tar xf "$tmp/base.tar") || fail "cannot unpack the copy"
 
 n=0
 # new_case: a fresh copy of the base in $c; the edits follow, then run.
@@ -135,6 +136,75 @@ new_case
 printf '# %s x%s is only a comment\n\t# %s too\n' "$py" "$dotpy" "$py" >> "$c/$chk"
 printf 'sh usr/src/tools/build/check-no-python.sh\n' >> "$c/$chk"
 expect_pass "comments and the guard's own name"
+
+# A file is a script by its "#!" line, whatever its mode and suffix.
+new_case
+printf '#!/bin/sh\n%s -c 1\n' "$py" > "$c/usr/src/tools/build/helper.cfg"
+expect_fail "non-executable #! script with a suffix" "check-no-python: usr/src/tools/build/helper.cfg:2: runs Python"
+
+# Makefile names and included fragments.
+for m in makefile GNUmakefile rules.mak rules.inc rules.am; do
+	new_case
+	mkdir -p "$c/usr/src/tools/new"
+	printf 'all:\n\t%s x%s\n' "$py" "$dotpy" > "$c/usr/src/tools/new/$m"
+	expect_fail "make file $m" "check-no-python: usr/src/tools/new/$m:2: runs Python"
+done
+
+# Everything under .forgejo, not only the workflows.
+new_case
+mkdir -p "$c/.forgejo/actions"
+printf 'run: %s -c 1\n' "$py" > "$c/.forgejo/actions/setup.txt"
+expect_fail "file under .forgejo" "check-no-python: .forgejo/actions/setup.txt:1: runs Python"
+
+# A symbolic link is classified by its own name and read through.
+new_case
+printf '%s -c 1\n' "$py" > "$c/usr/src/tools/build/payload.dat"
+ln -s payload.dat "$c/usr/src/tools/build/link.sh"
+expect_fail "symbolic link to a script" "check-no-python: usr/src/tools/build/link.sh:1: runs Python"
+
+new_case
+printf 'print(1)\n' > "$c/usr/src/tools/build/payload.dat"
+ln -s payload.dat "$c/usr/src/tools/build/link$dotpy"
+expect_fail "symbolic link named as Python" "check-no-python: usr/src/tools/build/link$dotpy: Python file not listed"
+
+# A file without a suffix and without "#!" is scanned; a documentation
+# name is not.
+new_case
+printf '%s -c 1\n' "$py" > "$c/usr/src/tools/build/helper"
+expect_fail "file without a suffix" "check-no-python: usr/src/tools/build/helper:1: runs Python"
+
+new_case
+printf 'Run %s x%s by hand.\n' "$py" "$dotpy" > "$c/usr/src/tools/build/README"
+expect_pass "documentation name"
+
+# The regeneration script named by any trailing part of its path.
+regen_dir=${regen%/*}
+regen_base=${regen##*/}
+regen_last=${regen_dir##*/}
+for call in "cd $regen_dir && sh $regen_base" "sh ./$regen_base" \
+    "sh ../$regen_last/$regen_base" "sh $regen_last/$regen_base" "sh \"\$ROOT/$regen\""; do
+	new_case
+	printf '%s\n' "$call" >> "$c/$chk"
+	expect_fail "regeneration script as: $call" "check-no-python: $chk:$(lines "$chk"): names $regen"
+done
+
+new_case
+printf 'sh "$TMP/usr/src/tools/other/%s"\nsh x%s\n' "$regen_base" "$regen_base" >> "$c/$chk"
+expect_pass "same-named script in another directory"
+
+# Names git would quote: non-ASCII ones are read as they are; a name it
+# still quotes fails.
+new_case
+printf '%s -c 1\n' "$py" > "$c/usr/src/tools/build/helper$(printf '\303\251').sh"
+expect_fail "non-ASCII shell script name" "check-no-python: usr/src/tools/build/helper$(printf '\303\251').sh:1: runs Python"
+
+new_case
+printf 'print(1)\n' > "$c/usr/src/tools/build/payload$(printf '\303\251')$dotpy"
+expect_fail "non-ASCII Python file name" "check-no-python: usr/src/tools/build/payload$(printf '\303\251')$dotpy: Python file not listed"
+
+new_case
+printf 'echo 1\n' > "$c/usr/src/tools/build/q\"uote.sh"
+expect_fail "name that git quotes" "git quotes this name"
 
 c=$base
 set +e

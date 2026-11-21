@@ -47,11 +47,12 @@ CC=${CC:-gcc} OUT=$out/helpers sh usr/src/uts/common/io/drm_helpers/host-test.sh
 sh usr/src/test/drm-tests/test-drmadm-aliases.sh
 sh usr/src/test/drm-tests/test-check-licences.sh
 sh usr/src/test/drm-tests/test-gen-facade.sh
-# The no-Python guard and its test list the tracked files with git, so
-# they run only when this tree is the top of a git work tree. A build
-# from a source archive skips them (also one unpacked inside another
-# repository); the hosted CI job runs the guard on every change.
-if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then
+# The no-Python guard and its test list the tracked files with git. They
+# run when this tree has a .git entry (directory or file) at its top, and
+# then fail if git cannot be used; a tree without one (a source archive,
+# also one unpacked inside another repository) skips them. The hosted CI
+# job runs the guard on every change.
+if [ -e .git ] || [ -L .git ]; then
     sh usr/src/tools/build/check-no-python.sh
     sh usr/src/test/drm-tests/test-check-no-python.sh
 else

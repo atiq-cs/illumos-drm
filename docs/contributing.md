@@ -7,14 +7,26 @@ illumos `nawk`) or Rust. A new Python file is not to be invoked from a
 makefile, a check script or the workflow.
 
 `usr/src/tools/build/check-no-python.sh` enforces this. The hosted CI job
-runs it on every change, and `dmake check` runs it in a git work tree (it
-lists the tracked files with git; a build from a source archive skips
-it). It scans every tracked makefile, shell script
-and workflow file and fails on a line that runs Python or names a `.py`
-file. It also fails on a tracked Python file that is not listed in
+runs it on every change, and `dmake check` runs it when the tree has a
+`.git` at its top (it lists the tracked files with git, and fails if git
+cannot be used; a build from a source archive skips it). Among the
+tracked files it scans the makefiles and make fragments (`Makefile*`,
+`makefile*`, `GNUmakefile*`, `Targetdirs`, `*.mk`, `*.mak`, `*.inc`,
+`*.am`), the shell scripts (`*.sh`, `*.ksh`, `*.bash` and any file
+starting with `#!`), everything under `.forgejo/`, and every file without
+a suffix except documentation (`README*`, `LICENSE*`, `COPYING*`,
+`SOURCES`, `PIN`); symbolic links are read through. It fails on a line
+that runs Python, names a `.py` file, or names an allowed regeneration
+script by any trailing part of its path. It also fails on a tracked
+Python file that is not listed in
 `usr/src/tools/build/python-generators.txt`. That file is the one list of
 the generators below and of the scripts allowed to run them; a new
 generator has to be added there, and to this note.
+
+The guard catches accidents and plain additions, not a deliberate
+evasion. It does not see a helper that is run or sourced under a name in
+none of these classes (`helper.txt`, say), nor an interpreter whose name
+is assembled at run time or passed in from the environment (`$PYTHON`).
 
 ## Python, developer-run only, not executed by build, check or CI
 
