@@ -28,6 +28,9 @@ jobs:
           sh -s -- -y --profile minimal --default-toolchain none --no-modify-path &&
           export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 &&
           rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy --target x86_64-unknown-illumos
+      # Nothing the build, the checks or CI run starts Python
+      # (docs/contributing.md).
+      - run: sh usr/src/tools/build/check-no-python.sh
       - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo check --workspace --target x86_64-unknown-illumos
       - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo clippy --workspace --target x86_64-unknown-illumos -- -D warnings
       - run: export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" PATH="$HOME/.cargo/bin:$PATH" SCCACHE_STARTUP_TIMEOUT=60 && . usr/src/tools/build/ci-cache.sh && cargo fmt --all -- --check

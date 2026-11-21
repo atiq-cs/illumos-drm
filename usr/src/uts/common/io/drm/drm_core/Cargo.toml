@@ -30,6 +30,6 @@ class = "misc"
 module = "drm_core"
 depends = []
 # Linked with -B reduce -M drm_core.mapfile (generated from usr/src/uts/common/drm by
-# usr/src/tools/facade/gen_facade.py): only _init, _fini, _info and the facade stay
+# usr/src/tools/facade/gen_facade.sh): only _init, _fini, _info and the facade stay
 # global.
 exports = "drm_core.mapfile"

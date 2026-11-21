@@ -43,8 +43,23 @@ This requires a SOURCES record for every upstream source, exactly the six
 stand-ins above, no symlinks, and acceptance of every source by the existing
 usr/src/uts/intel/io/i915n/check-licences.sh gate. Only .gitattributes, SOURCES, README and
 verify-vendored.sh are excluded as metadata/tooling. The licence gate checks
-the first 6000 characters and first 60 lines for an SPDX MIT alternative
-(rejecting AND/WITH), or an MIT/HPND permission notice.
+the first 6000 characters and first 60 lines for SPDX tags, each of which
+must parse and offer MIT (rejecting AND/WITH), or, without a tag, an
+MIT/HPND permission notice.
+
+Three unmodified upstream headers carry the operator in lower case:
+include/drm/drm_client.h, include/drm/drm_client_event.h and
+include/drm/drm_panic.h have "SPDX-License-Identifier: GPL-2.0 or MIT",
+recorded so in SOURCES. They are a dual licence offering MIT and the gate
+accepts them: it reads an operator in all upper or all lower case (OR or
+or, AND or and, WITH or with) and refuses mixed case. This follows SPDX
+specification 3.0.1, Annex B "SPDX license expressions", subsection
+"Case sensitivity", where operators are matched case-sensitively and
+"letters must be all upper case or all lower case". Version 2.3.1,
+Annex D.2 "Case sensitivity", also matches operators case-sensitively,
+and its grammar has them in upper case only.
+Identifiers are case-insensitive in both versions, but the gate accepts
+only the identifier MIT exactly as written.
 
 Optional -p /path/to/full/linux verifies every pristine digest against Git
 objects of the pinned upstream revision. Repeat -i /path/to/linux-inputs.txt

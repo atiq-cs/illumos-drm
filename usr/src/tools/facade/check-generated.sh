@@ -5,7 +5,7 @@
 #
 # Checks that the files generated from the facade headers are current:
 #
-#   always: gen_facade.py rerun on usr/src/uts/common/io/drm/drm-facade-sys/src/bindings.rs
+#   always: gen_facade.sh rerun on usr/src/uts/common/io/drm/drm-facade-sys/src/bindings.rs
 #     reproduces usr/src/uts/common/io/drm/drm_core/drm_core.mapfile,
 #     usr/src/uts/common/drm/drm_facade.mapfile, usr/src/tools/facade/facade_layout.c and
 #     usr/src/tools/xtask/src/facade_table.rs;
@@ -36,7 +36,7 @@ if [ -n "${ILLUMOS_GATE:-}" ] && command -v "${BINDGEN:-bindgen}" >/dev/null 2>&
 	sh "$TMP/usr/src/tools/facade/generate.sh" >/dev/null
 else
 	echo "check-generated: no ILLUMOS_GATE or bindgen: bindings.rs is taken as is"
-	python3 "$TMP/usr/src/tools/facade/gen_facade.py" "$TMP"
+	sh "$TMP/usr/src/tools/facade/gen_facade.sh" "$TMP"
 	rustfmt --edition 2024 --config-path "$TMP/rustfmt.toml" "$TMP/usr/src/tools/xtask/src/facade_table.rs"
 fi
 
