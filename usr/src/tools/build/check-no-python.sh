@@ -125,7 +125,8 @@ function basename(p) {
 }
 
 # Whether the path token t names the regeneration script k: after a
-# leading variable ($ROOT, ${ROOT}, $(ROOT)) and leading "." and ".."
+# leading component that stands for a directory ($ROOT, ${ROOT}, $(ROOT),
+# the end of "$(dirname "$0")" or "${0%/*}") and leading "." and ".."
 # components, the components of t are the last ones of k; a component
 # with a variable in it matches any one.
 function names(t, k,    nt, tc, nk, kc, i, j, first) {
@@ -133,7 +134,7 @@ function names(t, k,    nt, tc, nk, kc, i, j, first) {
 	nk = split(k, kc, "/")
 	first = 1
 	while (first <= nt && (tc[first] == "" || tc[first] == "." || tc[first] == ".." ||
-	    (first == 1 && substr(tc[first], 1, 1) == "$")))
+	    (first == 1 && tc[first] ~ /[$(){}]/)))
 		first++
 	if (first > nt || nt - first + 1 > nk)
 		return 0

@@ -182,7 +182,8 @@ regen_dir=${regen%/*}
 regen_base=${regen##*/}
 regen_last=${regen_dir##*/}
 for call in "cd $regen_dir && sh $regen_base" "sh ./$regen_base" \
-    "sh ../$regen_last/$regen_base" "sh $regen_last/$regen_base" "sh \"\$ROOT/$regen\""; do
+    "sh ../$regen_last/$regen_base" "sh $regen_last/$regen_base" "sh \"\$ROOT/$regen\"" \
+    "sh \"\$(dirname \"\$0\")/$regen_base\"" "sh \"\${0%/*}/$regen_base\""; do
 	new_case
 	printf '%s\n' "$call" >> "$c/$chk"
 	expect_fail "regeneration script as: $call" "check-no-python: $chk:$(lines "$chk"): names $regen"
