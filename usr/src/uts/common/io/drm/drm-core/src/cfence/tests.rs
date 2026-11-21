@@ -776,6 +776,146 @@ fn releasing_a_native_fence_does_not_publish_per_fence() {
     }
 }
 
+/// A device's merged sync file (an array on the device's domain) holding
+/// the last reference to a fence of a second device, handed out as a proxy
+/// on the module domain: releasing the proxy destroys the array and
+/// publishes the device; the second device's fence is parked on its own
+/// domain, whose drain destroys it and publishes that domain, so both
+/// devices' published counters end up equal to their live ones.
+#[test]
+fn releasing_a_proxy_of_a_merged_array_publishes_every_domain() {
+    let dev = domain();
+    let other = domain();
+    let module = domain();
+    for parked in [true, false] {
+        let a = Fence::new(&dev, dev.alloc_contexts(1), 1, &sleep()).unwrap();
+        let b = Fence::new(&other, other.alloc_contexts(1), 1, &sleep()).unwrap();
+        let merged = crate::sync_file::merge(&dev, &a, &b, &sleep()).unwrap();
+        assert_eq!(merged.array_members().map(<[Fence]>::len), Some(2));
+        // The members signal (their callbacks hold the array) and their
+        // owners let go: the array holds the last references.
+        a.signal(Ctx::Sleep(&sleep()));
+        b.signal(Ctx::Sleep(&sleep()));
+        a.put(Ctx::Sleep(&sleep()));
+        b.put(Ctx::Sleep(&sleep()));
+        assert_eq!(other.stats.live()[0], 1, "only the array holds the other device's fence");
+        let p = proxy(merged, &module);
+        assert!(!p.is_null());
+        // Entry points of both devices publish while the fences live.
+        dev.publish();
+        other.publish();
+        assert_eq!(other.published_live()[0], 1);
+        let (dev0, other0) = (dev.publishes(), other.publishes());
+        // SAFETY: a live proxy with the only reference.
+        unsafe {
+            if parked {
+                put(p, Ctx::Atomic(&atomic()), &module);
+                module.drain(&sleep());
+            } else {
+                put(p, Ctx::Sleep(&sleep()), &module);
+            }
+        }
+        assert_eq!(dev.stats.live(), [0; 8], "the array and the device's member are destroyed");
+        assert_eq!(dev.published_live(), dev.stats.live(), "the device is published (parked: {parked})");
+        assert_eq!(dev.publishes(), dev0 + 1, "once (parked: {parked})");
+        // The other device's fence waits on its own domain's list.
+        assert_eq!(other.stats.live()[0], 1, "parked on its own domain, not destroyed in passing");
+        other.drain(&sleep());
+        assert_eq!(other.stats.live(), [0; 8]);
+        assert_eq!(other.published_live(), other.stats.live(), "the other device is published (parked: {parked})");
+        assert_eq!(other.publishes(), other0 + 1, "once, by its drain (parked: {parked})");
+        assert_eq!(module.stats.live(), [0; 8]);
+    }
+}
+
+/// Two proxies of one device fence, neither armed: the first release only
+/// drops a reference of the core fence and publishes nothing; the second
+/// destroys it and publishes the device once.
+#[test]
+fn a_proxy_release_that_destroys_nothing_does_not_publish() {
+    let dev = domain();
+    let module = domain();
+    let core = Fence::new(&dev, dev.alloc_contexts(1), 1, &sleep()).unwrap();
+    let p1 = proxy(core.clone(), &module);
+    let p2 = proxy(core, &module);
+    assert!(!p1.is_null() && !p2.is_null());
+    dev.publish();
+    let before = dev.publishes();
+    // SAFETY: live proxies with the only references.
+    unsafe { put(p1, Ctx::Sleep(&sleep()), &module) };
+    assert_eq!(dev.stats.live()[0], 1, "the other proxy keeps the core fence");
+    assert_eq!(dev.publishes(), before, "a release that changed no counter of the device does not publish");
+    // SAFETY: as above.
+    unsafe { put(p2, Ctx::Sleep(&sleep()), &module) };
+    assert_eq!(dev.stats.live(), [0; 8]);
+    assert_eq!(dev.published_live(), [0; 8]);
+    assert_eq!(dev.publishes(), before + 1, "the final release publishes the device once");
+    assert_eq!(module.stats.live(), [0; 8]);
+}
+
+/// Two proxies of one device fence, the first armed (its relay is a
+/// callback on the core fence): releasing it removes the relay, which
+/// changes the device's callback counter although the core fence lives on,
+/// so the release publishes the device.
+#[test]
+fn removing_a_relay_publishes_the_core_fence_domain() {
+    let _serial = relay_tests();
+    let dev = domain();
+    let module = domain();
+    let core = Fence::new(&dev, dev.alloc_contexts(1), 1, &sleep()).unwrap();
+    let p1 = proxy(core.clone(), &module);
+    let p2 = proxy(core, &module);
+    // SAFETY: a live proxy.
+    unsafe { enable_sw_signaling(p1) };
+    assert_eq!(dev.stats.live()[1], 1, "the relay is a callback on the core fence");
+    dev.publish();
+    let before = dev.publishes();
+    // SAFETY: live proxies with the only references.
+    unsafe {
+        // An armed proxy's release goes to the module's task queue.
+        put(p1, Ctx::Sleep(&sleep()), &module);
+        module.drain(&sleep());
+    }
+    assert_eq!(dev.stats.live()[0], 1, "the other proxy keeps the core fence");
+    assert_eq!(dev.stats.live()[1], 0, "the relay is removed");
+    assert_eq!(dev.published_live(), dev.stats.live(), "the removal is published");
+    assert_eq!(dev.publishes(), before + 1);
+    // SAFETY: as above.
+    unsafe { put(p2, Ctx::Sleep(&sleep()), &module) };
+    assert_eq!(dev.published_live(), [0; 8]);
+    assert_eq!(dev.publishes(), before + 2);
+}
+
+/// Teardown with a fence parked across domains: a device's array, parked
+/// for its drain, holds the last reference to a fence of a second device.
+/// The first device's detach check destroys the array and parks that fence
+/// on the second device, whose parked fence keeps its domain referenced
+/// until the second device's detach check destroys it; afterwards both
+/// domains have nothing left and only the device's reference.
+#[test]
+fn detach_destroys_fences_parked_by_another_domain() {
+    let dev = domain();
+    let other = domain();
+    let b = Fence::new(&other, other.alloc_contexts(1), 1, &sleep()).unwrap();
+    let mut v = crate::kvec::KVec::new();
+    v.push(b.clone(), &sleep()).unwrap();
+    let arr = Fence::array(&dev, v, dev.alloc_contexts(1), 1, false, &sleep()).unwrap();
+    b.signal(Ctx::Sleep(&sleep()));
+    b.put(Ctx::Sleep(&sleep()));
+    // The last reference to the array goes in interrupt context.
+    arr.put(Ctx::Atomic(&atomic()));
+    assert_eq!(KArc::strong_count(&other), 2, "the other device and its fence");
+    assert_eq!(FenceDomain::settle(&dev, &sleep()), Ok(()), "the first device detaches");
+    assert_eq!(other.stats.live()[0], 1, "its member waits on the other device's list");
+    assert_eq!(KArc::strong_count(&other), 2, "and keeps that domain referenced");
+    assert_eq!(FenceDomain::settle(&other, &sleep()), Ok(()), "the other device detaches");
+    assert_eq!(other.published_live(), [0; 8]);
+    assert_eq!(KArc::strong_count(&dev), 1);
+    assert_eq!(KArc::strong_count(&other), 1);
+    drop(dev);
+    drop(other);
+}
+
 struct P(*mut f::dma_fence);
 // SAFETY: the fences are thread-safe.
 unsafe impl Send for P {}

@@ -25,8 +25,13 @@
 //!
 //! Everything here runs in thread context; the fence callbacks run in the
 //! signaller's context and only touch the [`Waiter`], whose mutex has the
-//! domain's interrupt priority. The logic is tested on the host from
-//! several threads; the ioctl layer is in the device code.
+//! domain's interrupt priority. References a sync object gives up are
+//! dropped on behalf of its domain ([`Fence::put_for`]), whose entry point
+//! publishes: a fence of another device (an imported sync file) or of the
+//! module (a driver's shadow fence) whose last reference goes there is
+//! parked on its own domain, whose drain destroys and publishes it. The
+//! logic is tested on the host from several threads; the ioctl layer is
+//! in the device code.
 
 use ddi::{Errno, Sleepable};
 
@@ -103,7 +108,7 @@ impl SyncobjInner {
             old
         };
         if let Some(o) = old {
-            o.put(Ctx::Sleep(ctx));
+            o.put_for(&self.domain, Ctx::Sleep(ctx));
         }
     }
 
@@ -126,7 +131,7 @@ impl SyncobjInner {
             old
         };
         if let Some(o) = old {
-            o.put(Ctx::Sleep(ctx));
+            o.put_for(&self.domain, Ctx::Sleep(ctx));
         }
         Ok(())
     }
@@ -144,7 +149,7 @@ impl SyncobjInner {
     fn lookup(&self, point: u64, ctx: &Sleepable) -> Result<Fence, Errno> {
         let cur = self.fence().ok_or(Errno::EINVAL)?;
         let r = fence::chain_find_seqno(&cur, point);
-        cur.put(Ctx::Sleep(ctx));
+        cur.put_for(&self.domain, Ctx::Sleep(ctx));
         match r? {
             Some(f) => Ok(f),
             None => Fence::signaled_stub(&self.domain, ctx),
@@ -185,7 +190,7 @@ impl SyncobjInner {
         match self.fence() {
             Some(f) => {
                 let p = fence::chain_query(&f, last_submitted);
-                f.put(Ctx::Sleep(ctx));
+                f.put_for(&self.domain, Ctx::Sleep(ctx));
                 p
             }
             None => 0,
@@ -312,7 +317,7 @@ pub fn wait_many(
             f.remove_callback(cb, ctx);
         }
         if let Some(f) = e.fence.take() {
-            f.put(Ctx::Sleep(ctx));
+            f.put_for(domain, Ctx::Sleep(ctx));
         }
     }
     r
@@ -568,5 +573,31 @@ mod tests {
         d.drain(&ctx);
         assert_eq!(d.stats.live(), [0; 8]);
         assert_eq!(d.stats.callbacks.load(Ordering::SeqCst), 0);
+    }
+
+    /// A fence of another domain (an imported sync file of a second device,
+    /// a driver's shadow fence of the module) held only by a sync object:
+    /// resetting the sync object parks it on its own domain, whose drain
+    /// destroys it and publishes that domain; the sync object's own domain
+    /// is left to its ioctl, as before.
+    #[test]
+    fn reset_parks_a_fence_of_another_domain() {
+        let ctx = sleep();
+        let a = FenceDomain::new_test(&ctx);
+        let b = FenceDomain::new_test(&ctx);
+        let s = create(&a, false, &ctx).unwrap();
+        s.replace_fence(Some(fence(&b)), &ctx);
+        b.publish();
+        assert_eq!(b.published_live()[0], 1);
+        let before = b.publishes();
+        s.replace_fence(None, &ctx);
+        b.drain(&ctx);
+        assert_eq!(b.stats.live(), [0; 8], "the fence is destroyed");
+        assert_eq!(b.published_live(), [0; 8], "and its domain published");
+        assert_eq!(b.publishes(), before + 1, "once, by its drain");
+        drop(s);
+        a.drain(&ctx);
+        assert_eq!(a.stats.live(), [0; 8]);
+        assert_eq!(KArc::strong_count(&b), 1);
     }
 }
