@@ -122,6 +122,14 @@ printf '// SPDX-License-Identifier: ()\n' > "$t/parse-empty-paren.c"
 printf '// SPDX-License-Identifier: MIT, GPL-2.0\n' > "$t/parse-comma.c"
 printf '// SPDX-License-Identifier: ((GPL-2.0+ OR BSD-3-Clause) OR (MIT))\n' > "$t/parse-nested.c"
 printf '// SPDX-License-Identifier: mit\n' > "$t/parse-lower-mit.c"
+# A tag with nothing after its colon is an empty expression: refused
+# alone, beside an accepted tag in either order, without a final newline,
+# and before a notice that would pass a file without a tag.
+printf 'SPDX-License-Identifier:\n' > "$t/empty-tag.c"
+printf 'SPDX-License-Identifier: MIT\nSPDX-License-Identifier:\n' > "$t/empty-tag-after-mit.c"
+printf 'SPDX-License-Identifier:\nSPDX-License-Identifier: MIT\n' > "$t/empty-tag-before-mit.c"
+printf 'SPDX-License-Identifier: MIT\nSPDX-License-Identifier:' > "$t/empty-tag-no-newline.c"
+printf 'SPDX-License-Identifier:\nPermission is hereby granted, free of charge\n' > "$t/empty-tag-notice.c"
 # Every tag on the first 60 lines counts; the first failing one is named.
 printf '// SPDX-License-Identifier: MIT\n// SPDX-License-Identifier: GPL-2.0 OR MIT\n' > "$t/tags-both-ok.c"
 printf '// SPDX-License-Identifier: MIT\n// SPDX-License-Identifier: BSD-2-Clause OR MIT\n// SPDX-License-Identifier: GPL-2.0-only\n// SPDX-License-Identifier: Apache-2.0\n' > "$t/tags-second-fails.c"
@@ -251,6 +259,11 @@ one parse-empty-paren.c 1 "SPDX '()' is not MIT-compatible"
 one parse-comma.c 1 "SPDX 'MIT, GPL-2.0' is not MIT-compatible"
 one parse-nested.c 0 ''
 one parse-lower-mit.c 1 "SPDX 'mit' is not MIT-compatible"
+one empty-tag.c 1 "SPDX '' is not MIT-compatible"
+one empty-tag-after-mit.c 1 "SPDX '' is not MIT-compatible"
+one empty-tag-before-mit.c 1 "SPDX '' is not MIT-compatible"
+one empty-tag-no-newline.c 1 "SPDX '' is not MIT-compatible"
+one empty-tag-notice.c 1 "SPDX '' is not MIT-compatible"
 one tags-both-ok.c 0 ''
 one tags-second-fails.c 1 "SPDX 'GPL-2.0-only' is not MIT-compatible"
 one tags-line61.c 0 ''

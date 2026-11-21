@@ -18,7 +18,8 @@
 # split at every Unicode line break; without a tag the head must contain
 # one of the two notices.
 #
-# Every tag on those lines must pass, and the refusal names the first
+# Every tag on those lines must pass, a tag with nothing after its colon
+# included (its expression is empty), and the refusal names the first
 # one that does not. An expression passes if it parses, has no AND and
 # no WITH, and one of its identifiers is exactly MIT. It parses if it is
 # one or more identifiers (runs of letters, digits, ".", "+" and "-")
@@ -65,16 +66,19 @@ function strip(s) {
 }
 
 # The expression captured by SPDX-License-Identifier:\s*(.+?)\s*(\*/)?\s*$
-# on line s, or "" (with found = 0) if the line does not match.
+# on line s, or "" with found = 0 if the line has no tag. A tag with
+# nothing after its colon gives "" with found = 1: an empty expression,
+# which does not parse (the pattern alone would not see such a tag, and
+# an accepted tag elsewhere would let the file pass).
 function spdx_expr(s,    i, r, t, v) {
 	found = 0
 	i = index(s, TAG)
 	if (i == 0)
 		return ""
 	r = substr(s, i + length(TAG))
+	found = 1
 	if (r == "")
 		return ""
-	found = 1
 	t = r
 	if (match(t, LEAD))
 		t = substr(t, RLENGTH + 1)
