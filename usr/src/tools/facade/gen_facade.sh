@@ -43,10 +43,14 @@
 # structure is "struct NAME" in C when a header has "struct NAME {",
 # its typedef name otherwise.
 #
-# Identifiers are ASCII; CR LF and a lone CR in bindings.rs count as one
-# line break. POSIX sh and awk in the C locale: nawk is used where it
-# exists, since on illumos /usr/bin/awk may be the old awk (oawk), which
-# has no functions or ENVIRON.
+# Identifiers are ASCII: a byte outside ASCII in a parsed line of
+# bindings.rs (an extern block, a structure header or body), or right
+# before a "struct NAME {" of a header, stops the generator. Every header
+# must be readable; a failed read stops it before any output is written.
+# CR LF and a lone CR in bindings.rs count as one line break. The
+# attributes may span lines, as in the original. POSIX sh and awk in the
+# C locale: nawk is used where it exists, since on illumos /usr/bin/awk
+# may be the old awk (oawk), which has no functions or ENVIRON.
 #
 set -eu
 
@@ -86,6 +90,7 @@ function rtrim_cr(s) {
 
 # The symbols of one line of an extern block, into the pending lists.
 function scan_block(s,    t, p, r) {
+	ascii(s, "an extern block")
 	t = s
 	while ((p = index(t, "pub fn ")) > 0) {
 		r = substr(t, p + 7)
@@ -122,23 +127,47 @@ function commit_block(    i) {
 	npf = npv = 0
 }
 
-# The line ends a #[repr(C...)] attribute: ")]" at its end, no "]"
-# between "#[repr(C" and that.
-function is_repr(s,    u, p) {
-	if (length(s) < 2 || substr(s, length(s) - 1) != ")]")
-		return 0
-	u = substr(s, 1, length(s) - 1)
-	while ((p = index(u, "]")) > 0)
-		u = substr(u, p + 1)
-	return index(u, "#[repr(C") > 0
+# Whether line s ends a #[repr(C...)] attribute: the first "]" after a
+# "#[repr(C" ends the line and follows ")". The attribute may span
+# lines: RC carries a "#[repr(C" not yet closed by a "]" over line ends.
+function repr_scan(s,    t, p, seg, r, ended) {
+	ended = 0
+	t = s
+	while ((p = index(t, "]")) > 0) {
+		seg = substr(t, 1, p - 1)
+		r = RC || index(seg, "#[repr(C") > 0
+		if (r && p == length(t) && substr(seg, length(seg)) == ")")
+			ended = 1
+		RC = 0
+		t = substr(t, p + 1)
+	}
+	if (index(t, "#[repr(C") > 0)
+		RC = 1
+	return ended
 }
 
-function is_derive(s) {
-	return substr(s, 1, 8) == "#[derive" && index(s, "]") == length(s)
+# A "#[derive" attribute may span lines too; its first "]" must end a
+# line. Returns 2 when line s holds that "]", 1 when it holds none.
+function derive_scan(s,    p) {
+	p = index(s, "]")
+	if (p == 0)
+		return 1
+	return p == length(s) ? 2 : 0
+}
+
+# Stops on a byte outside ASCII in a parsed line (line i): identifiers
+# are taken as ASCII, so such a line could be read differently.
+function ascii(s, what) {
+	if (s ~ NONASCII) {
+		print "gen_facade: " src ":" i ": byte outside ASCII in " what \
+		    "; identifiers must be ASCII" > "/dev/stderr"
+		exit 1
+	}
 }
 
 # A field line of a body, into the pending field list.
 function field(s,    r, nm, rest) {
+	ascii(s, "a structure body")
 	if (substr(s, 1, 4) != "    ")
 		return
 	r = substr(s, 5)
@@ -228,6 +257,7 @@ BEGIN {
 	tmp = ENVIRON["TMP"]
 	WSL = "^[ \t\n\r\013\014\034\035\036\037]+"
 	WST = "[ \t\n\r\013\014\034\035\036\037]+$"
+	NONASCII = "[\200-\377]"
 	nk = split("type as ref mod fn priv box move match loop self use where impl dyn final override virtual abstract become do macro typeof unsized yield try async await gen", kwl, " ")
 	for (i = 1; i <= nk; i++)
 		KW[kwl[i]] = 1
@@ -250,22 +280,33 @@ BEGIN {
 	}
 	close(src)
 
-	# The tagged structures of the headers (standard input): every
-	# "struct NAME {" not preceded by a word character.
-	while ((getline line) > 0) {
+	# The tagged structures of the headers (all of them, concatenated):
+	# every "struct NAME {" not preceded by a word character.
+	hdrs = ENVIRON["HDRS"]
+	while ((r = (getline line < hdrs)) > 0) {
 		t = line
 		off = 0
 		while ((p = index(t, "struct ")) > 0) {
 			q = off + p
-			if (q == 1 || substr(line, q - 1, 1) !~ /[A-Za-z0-9_]/) {
-				rest = substr(line, q + 7)
-				if (match(rest, /^[A-Za-z0-9_]+ [{]/))
+			rest = substr(line, q + 7)
+			if (match(rest, /^[A-Za-z0-9_]+ [{]/)) {
+				if (q > 1 && substr(line, q - 1, 1) ~ NONASCII) {
+					print "gen_facade: byte outside ASCII before \"struct " \
+					    substr(rest, 1, RLENGTH - 2) "\" in a header" > "/dev/stderr"
+					exit 1
+				}
+				if (q == 1 || substr(line, q - 1, 1) !~ /[A-Za-z0-9_]/)
 					TAG[substr(rest, 1, RLENGTH - 2)] = 1
 			}
 			t = substr(t, p + 1)
 			off += p
 		}
 	}
+	if (r < 0) {
+		print "gen_facade: cannot read " hdrs > "/dev/stderr"
+		exit 1
+	}
+	close(hdrs)
 
 	# Extern blocks.
 	inb = 0
@@ -291,8 +332,12 @@ BEGIN {
 	# An unterminated block at the end counts nothing.
 
 	# Structures and unions.
+	# ra: the previous line ended a repr attribute; rd: it is inside a
+	# derive attribute that began right after one; rb: it ended that
+	# derive attribute. A "pub struct|union NAME {" line after ra or rb
+	# opens a body.
 	inbody = 0
-	ra = rb = 0
+	ra = rb = rd = RC = 0
 	nbf = ntypes = 0
 	for (i = 1; i <= n; i++) {
 		s = L[i]
@@ -304,10 +349,13 @@ BEGIN {
 			commit_type()
 			inbody = 0
 			s = substr(s, 2)
-			ra = is_repr(s)
-			rb = 0
+			RC = 0
+			ra = repr_scan(s)
+			rb = rd = 0
 			continue
 		}
+		if ((ra || rb) && s ~ /^pub (struct|union) /)
+			ascii(s, "a structure header")
 		if ((ra || rb) && match(s, /^pub (struct|union) [A-Za-z0-9_]+ [{]/)) {
 			hd = substr(s, 1, RLENGTH)
 			rest = substr(s, RLENGTH + 1)
@@ -316,13 +364,18 @@ BEGIN {
 			bname = substr(bname, 1, length(bname) - 2)
 			nbf = 0
 			inbody = 1
-			ra = rb = 0
+			ra = rb = rd = RC = 0
 			field(rest)
 			continue
 		}
-		nrb = ra && is_derive(s)
-		ra = is_repr(s)
-		rb = nrb
+		d = 0
+		if (ra && substr(s, 1, 8) == "#[derive")
+			d = derive_scan(s)
+		if (rd && d == 0)
+			d = derive_scan(s)
+		ra = repr_scan(s)
+		rd = d == 1
+		rb = d == 2
 	}
 	# An unterminated body at the end defines nothing.
 
@@ -374,11 +427,19 @@ BEGIN {
 }
 '
 
+# Every header must be readable, as for the original: a failed read
+# stops here, before any output is written.
+: > "$TMP/headers"
 for h in "$HDRDIR"/*.h; do
-	if [ -f "$h" ]; then
-		cat "$h"
+	if [ ! -e "$h" ] && [ ! -L "$h" ]; then
+		continue
 	fi
-done | SRC=$SRC TMP=$TMP "$AWK" "$prog"
+	if ! cat "$h" >> "$TMP/headers"; then
+		echo "gen_facade: cannot read $h" >&2
+		exit 1
+	fi
+done
+SRC=$SRC TMP=$TMP HDRS=$TMP/headers "$AWK" "$prog" </dev/null
 
 {
 	cat <<'EOF'

@@ -46,6 +46,7 @@ CC=${CC:-gcc} OUT=$out/linuxkpi sh usr/src/uts/common/io/linuxkpi/tests/host/hos
 CC=${CC:-gcc} OUT=$out/helpers sh usr/src/uts/common/io/drm_helpers/host-test.sh
 sh usr/src/test/drm-tests/test-drmadm-aliases.sh
 sh usr/src/test/drm-tests/test-check-licences.sh
+sh usr/src/test/drm-tests/test-gen-facade.sh
 # The no-Python guard and its test list the tracked files with git, so
 # they run only when this tree is the top of a git work tree. A build
 # from a source archive skips them (also one unpacked inside another
