@@ -39,10 +39,14 @@ chk=usr/src/tools/build/check.sh
 wf=.forgejo/workflows/ci.yml
 regen=$(awk '$1 == "script" { print $2; exit }' "$repo/$list")
 [ -n "$regen" ] || fail "no regeneration script in $list"
+regen_dir=${regen%/*}
+regen_base=${regen##*/}
+regen_last=${regen_dir##*/}
+names_msg="names the regeneration script $regen_base"
 
 base=$tmp/base
 mkdir "$base"
-files="$guard $list $mk $mk2 $chk $wf myenv.sh $(awk '$1 == "py" || $1 == "script" { print $2 }' "$repo/$list")"
+files="$guard $list $mk $mk2 $chk $wf myenv.sh $(awk '($1 == "py" || $1 == "script" || $1 == "names") && !seen[$2]++ { print $2 }' "$repo/$list")"
 # shellcheck disable=SC2086
 (cd "$repo" && tar cf "$tmp/base.tar" $files) || fail "cannot copy the files"
 (cd "$base" && tar xf "$tmp/base.tar") || fail "cannot unpack the copy"
@@ -79,7 +83,7 @@ expect_fail() {
 expect_pass() {
 	run
 	[ "$rc" -eq 0 ] || { cat "$c.out" >&2; fail "$1: exit $rc, expected 0"; }
-	grep '^check-no-python: no Python in the build' "$c.out" >/dev/null || { cat "$c.out" >&2; fail "$1: no success line"; }
+	grep '^check-no-python: no line names Python in the build' "$c.out" >/dev/null || { cat "$c.out" >&2; fail "$1: no success line"; }
 	echo "PASS $1"
 }
 
@@ -88,32 +92,32 @@ expect_pass "unchanged copy"
 
 new_case
 printf '\t%s x%s\n' "$py" "$dotpy" >> "$c/$mk"
-expect_fail "makefile recipe" "check-no-python: $mk:$(lines "$mk"): runs Python"
+expect_fail "makefile recipe" "check-no-python: $mk:$(lines "$mk"): names Python"
 
 new_case
 printf 'gen:\n\t$(PY) tool%s\n' "$dotpy" >> "$c/$mk2"
-expect_fail "makefile naming a Python source" "check-no-python: $mk2:$(lines "$mk2"): runs Python"
+expect_fail "makefile naming a Python source" "check-no-python: $mk2:$(lines "$mk2"): names Python"
 
 new_case
 printf '%s x%s\n' "$py" "$dotpy" >> "$c/$chk"
-expect_fail "check script" "check-no-python: $chk:$(lines "$chk"): runs Python"
+expect_fail "check script" "check-no-python: $chk:$(lines "$chk"): names Python"
 
 new_case
 printf '/usr/bin/%s -c 1\n' "$py" >> "$c/myenv.sh"
-expect_fail "interpreter by path in myenv.sh" "check-no-python: myenv.sh:$(lines myenv.sh): runs Python"
+expect_fail "interpreter by path in myenv.sh" "check-no-python: myenv.sh:$(lines myenv.sh): names Python"
 
 new_case
 printf '      - run: %s x%s\n' "$py" "$dotpy" >> "$c/$wf"
-expect_fail "workflow step" "check-no-python: $wf:$(lines "$wf"): runs Python"
+expect_fail "workflow step" "check-no-python: $wf:$(lines "$wf"): names Python"
 
 new_case
 mkdir -p "$c/usr/src/tools/new"
 printf '#!/bin/sh\n%s -m json.tool < /dev/null\n' "$py" > "$c/usr/src/tools/new/step.sh"
-expect_fail "new shell script" "check-no-python: usr/src/tools/new/step.sh:2: runs Python"
+expect_fail "new shell script" "check-no-python: usr/src/tools/new/step.sh:2: names Python"
 
 new_case
 printf 'sh %s\n' "$regen" >> "$c/$chk"
-expect_fail "check script running the regeneration script" "check-no-python: $chk:$(lines "$chk"): names $regen"
+expect_fail "check script running the regeneration script" "check-no-python: $chk:$(lines "$chk"): $names_msg"
 
 new_case
 printf 'print(1)\n' > "$c/usr/src/tools/build/new$dotpy"
@@ -140,27 +144,27 @@ expect_pass "comments and the guard's own name"
 # A file is a script by its "#!" line, whatever its mode and suffix.
 new_case
 printf '#!/bin/sh\n%s -c 1\n' "$py" > "$c/usr/src/tools/build/helper.cfg"
-expect_fail "non-executable #! script with a suffix" "check-no-python: usr/src/tools/build/helper.cfg:2: runs Python"
+expect_fail "non-executable #! script with a suffix" "check-no-python: usr/src/tools/build/helper.cfg:2: names Python"
 
 # Makefile names and included fragments.
 for m in makefile GNUmakefile rules.mak rules.inc rules.am; do
 	new_case
 	mkdir -p "$c/usr/src/tools/new"
 	printf 'all:\n\t%s x%s\n' "$py" "$dotpy" > "$c/usr/src/tools/new/$m"
-	expect_fail "make file $m" "check-no-python: usr/src/tools/new/$m:2: runs Python"
+	expect_fail "make file $m" "check-no-python: usr/src/tools/new/$m:2: names Python"
 done
 
 # Everything under .forgejo, not only the workflows.
 new_case
 mkdir -p "$c/.forgejo/actions"
 printf 'run: %s -c 1\n' "$py" > "$c/.forgejo/actions/setup.txt"
-expect_fail "file under .forgejo" "check-no-python: .forgejo/actions/setup.txt:1: runs Python"
+expect_fail "file under .forgejo" "check-no-python: .forgejo/actions/setup.txt:1: names Python"
 
 # A symbolic link is classified by its own name and read through.
 new_case
 printf '%s -c 1\n' "$py" > "$c/usr/src/tools/build/payload.dat"
 ln -s payload.dat "$c/usr/src/tools/build/link.sh"
-expect_fail "symbolic link to a script" "check-no-python: usr/src/tools/build/link.sh:1: runs Python"
+expect_fail "symbolic link to a script" "check-no-python: usr/src/tools/build/link.sh:1: names Python"
 
 new_case
 printf 'print(1)\n' > "$c/usr/src/tools/build/payload.dat"
@@ -171,33 +175,59 @@ expect_fail "symbolic link named as Python" "check-no-python: usr/src/tools/buil
 # name is not.
 new_case
 printf '%s -c 1\n' "$py" > "$c/usr/src/tools/build/helper"
-expect_fail "file without a suffix" "check-no-python: usr/src/tools/build/helper:1: runs Python"
+expect_fail "file without a suffix" "check-no-python: usr/src/tools/build/helper:1: names Python"
 
 new_case
 printf 'Run %s x%s by hand.\n' "$py" "$dotpy" > "$c/usr/src/tools/build/README"
 expect_pass "documentation name"
 
-# The regeneration script named by any trailing part of its path.
-regen_dir=${regen%/*}
-regen_base=${regen##*/}
-regen_last=${regen_dir##*/}
-for call in "cd $regen_dir && sh $regen_base" "sh ./$regen_base" \
-    "sh ../$regen_last/$regen_base" "sh $regen_last/$regen_base" "sh \"\$ROOT/$regen\"" \
-    "sh \"\$(dirname \"\$0\")/$regen_base\"" "sh \"\${0%/*}/$regen_base\""; do
+# The basename of the regeneration script as a whole file name, whatever
+# comes before it (no path is looked at).
+for call in "sh $regen_base" "sh ./$regen_base" "sh x/./$regen_base" \
+    "sh \"\$(dirname \"\$0\")/$regen_base\"" "sh \"a\"/$regen_base" \
+    "cd $regen_dir && sh $regen_base" "sh \"\${0%/*}/$regen_base\"" "x=\`echo $regen_base\`" \
+    "sh $regen_dir/./$regen_base" "sh $regen_dir/../$regen_last/$regen_base" \
+    "sh \"usr/src/tools/other\"/$regen_base"; do
 	new_case
 	printf '%s\n' "$call" >> "$c/$chk"
-	expect_fail "regeneration script as: $call" "check-no-python: $chk:$(lines "$chk"): names $regen"
+	expect_fail "basename as: $call" "check-no-python: $chk:$(lines "$chk"): $names_msg"
 done
 
+for call in "sh pre+$regen_base" "sh re$regen_base" "cat $regen_base.in"; do
+	new_case
+	printf '%s\n' "$call" >> "$c/$chk"
+	expect_pass "not the basename: $call"
+done
+
+# A "names" line allows one file to contain the basename.
 new_case
-printf 'sh "$TMP/usr/src/tools/other/%s"\nsh x%s\n' "$regen_base" "$regen_base" >> "$c/$chk"
-expect_pass "same-named script in another directory"
+printf 'sh "usr/src/tools/other"/%s\n' "$regen_base" >> "$c/$chk"
+printf 'names %s %s\n' "$chk" "$regen_base" >> "$c/$list"
+expect_pass "basename in a file with a names line"
+
+new_case
+printf 'names usr/src/tools/missing.sh %s\n' "$regen_base" >> "$c/$list"
+expect_fail "names line for a file that is not tracked" "usr/src/tools/missing.sh is listed but not tracked"
+
+new_case
+printf 'names %s %s\n' "$chk" "$regen_base" >> "$c/$list"
+expect_fail "names line for a file without the basename" "$chk no longer names $regen_base"
+
+# The wiring: the real check.sh runs the guard and its test under the
+# .git condition. No other test exercises it, so this checks its text.
+awk -v g="sh $guard" -v t="sh usr/src/test/drm-tests/test-check-no-python.sh" '
+	$0 == "if [ -e .git ] || [ -L .git ]; then" { inif = 1; next }
+	inif && $0 == "else" { done = 1; inif = 0 }
+	inif { sub(/^[ \t]+/, ""); if ($0 == g) sg = 1; if ($0 == t) st = 1 }
+	END { exit !(done && sg && st) }
+' "$repo/$chk" || fail "check.sh does not run the guard and its test under the .git condition"
+echo "PASS check.sh wiring"
 
 # Names git would quote: non-ASCII ones are read as they are; a name it
 # still quotes fails.
 new_case
 printf '%s -c 1\n' "$py" > "$c/usr/src/tools/build/helper$(printf '\303\251').sh"
-expect_fail "non-ASCII shell script name" "check-no-python: usr/src/tools/build/helper$(printf '\303\251').sh:1: runs Python"
+expect_fail "non-ASCII shell script name" "check-no-python: usr/src/tools/build/helper$(printf '\303\251').sh:1: names Python"
 
 new_case
 printf 'print(1)\n' > "$c/usr/src/tools/build/payload$(printf '\303\251')$dotpy"
@@ -215,4 +245,4 @@ set -e
 [ "$rc" -eq 1 ] || { cat "$tmp/nogit.out" >&2; fail "outside a git work tree: exit $rc, expected 1"; }
 echo "PASS outside a git work tree"
 
-echo "test-check-no-python: all $((n + 1)) cases passed"
+echo "test-check-no-python: all $((n + 2)) cases passed"

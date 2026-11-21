@@ -15,18 +15,27 @@ tracked files it scans the makefiles and make fragments (`Makefile*`,
 `*.am`), the shell scripts (`*.sh`, `*.ksh`, `*.bash` and any file
 starting with `#!`), everything under `.forgejo/`, and every file without
 a suffix except documentation (`README*`, `LICENSE*`, `COPYING*`,
-`SOURCES`, `PIN`); symbolic links are read through. It fails on a line
-that runs Python, names a `.py` file, or names an allowed regeneration
-script by any trailing part of its path. It also fails on a tracked
-Python file that is not listed in
-`usr/src/tools/build/python-generators.txt`. That file is the one list of
-the generators below and of the scripts allowed to run them; a new
-generator has to be added there, and to this note.
+`SOURCES`, `PIN`); symbolic links are read through, except links to
+directories. The match is lexical: a line that is not a comment fails
+when it names a Python interpreter or a `.py` file, also in a message or
+other plain text, or when it contains the basename of an allowed
+regeneration script (`generate.sh`) as a whole file name, whatever
+directory comes before it. It also fails on a tracked Python file that
+is not listed in `usr/src/tools/build/python-generators.txt`. That file
+is the one list of the generators below, of the scripts allowed to run
+them, and of the scanned files allowed to contain such a basename
+because they mean a different script of that name (`names` lines, each
+with its reason); a new generator has to be added there, and to this
+note.
 
 The guard catches accidents and plain additions, not a deliberate
 evasion. It does not see a helper that is run or sourced under a name in
 none of these classes (`helper.txt`, say), nor an interpreter whose name
 is assembled at run time or passed in from the environment (`$PYTHON`).
+Nor does it tell which script a file with a `names` line means: the line
+allows the basename everywhere in that file, so such a file could run the
+listed regeneration script unnoticed. A new `names` line is to be
+reviewed like a new generator.
 
 ## Python, developer-run only, not executed by build, check or CI
 

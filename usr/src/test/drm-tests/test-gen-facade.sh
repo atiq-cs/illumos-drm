@@ -108,4 +108,12 @@ new_case
 printf '#[repr(C)]\npub struct zz_ascii {\n    pub caf\303\251: u32,\n}\n' >> "$c/$bind"
 expect_stop "byte outside ASCII in a structure body" "byte outside ASCII in a structure body"
 
+new_case
+printf '#[repr(C)]\npub struct caf\303\251 {\n    pub a: u32,\n}\n' >> "$c/$bind"
+expect_stop "byte outside ASCII in a structure name" "byte outside ASCII in a structure header"
+
+new_case
+printf '/* \303\251struct zz_hdr { int a; }; */\n' > "$c/usr/src/uts/common/drm/zz-ascii.h"
+expect_stop "byte outside ASCII before struct in a header" "byte outside ASCII before \"struct zz_hdr\" in a header"
+
 echo "test-gen-facade: all $n cases passed"

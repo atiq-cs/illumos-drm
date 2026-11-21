@@ -16,7 +16,21 @@ py usr/src/uts/intel/io/i915n/illumos/gen-nodisplay.py
 py usr/src/uts/intel/io/i915n/illumos/gen-trace-stubs.py
 #
 # "script": maintainer-run regeneration scripts that run one of the
-# generators above. They are not scanned, but no scanned file may name
-# them, and each must still run Python (otherwise remove the line).
+# generators above. They are not scanned; no scanned file may contain
+# their basename as a file name, except one listed under "names" below;
+# and each must still run Python (otherwise remove the line).
 # The other generators are run by hand (docs/contributing.md).
 script usr/src/tools/uapi/generate.sh
+#
+# "names <file> <basename>": a scanned file allowed to contain the
+# basename of a regeneration script above, because it means a different
+# script of that name. One line per file, with the reason above it. A
+# listed file that is not tracked, or no longer contains the name, fails
+# the check.
+#
+# check-generated.sh runs usr/src/tools/facade/generate.sh (shell, no
+# Python) when bindgen is available, and names it in its message.
+names usr/src/tools/facade/check-generated.sh generate.sh
+# usr/src/tools/facade/generate.sh writes its own name into the header
+# of the bindings it generates.
+names usr/src/tools/facade/generate.sh generate.sh

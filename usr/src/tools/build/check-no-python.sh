@@ -20,24 +20,33 @@
 #   every file without a suffix, except the documentation names listed
 #     in DOCS below.
 #
-# A line that is not a comment fails when it names a Python interpreter
-# (python, python3, python3.9, a path ending in one) or a .py file, or
-# names one of the regeneration scripts that python-generators.txt allows
-# to run Python, by its path or any trailing part of it (generate.sh,
-# ./generate.sh, uapi/generate.sh, $ROOT/usr/src/tools/uapi/generate.sh),
-# but not a same-named script in another directory.
+# The match is lexical. A line that is not a comment fails when it names
+# a Python interpreter (python, python3, python3.9, a path ending in one)
+# or a .py file, also in plain text such as a message, or when it
+# contains the basename of a regeneration script that
+# python-generators.txt allows to run Python as a whole file name: not
+# next to a letter, digit, "_", ".", "-" or "+" (generate.sh,
+# ./generate.sh, "$(dirname "$0")/generate.sh" and any other directory
+# before it all count; regenerate.sh and generate.sh.in do not). A
+# "names <file> <basename>" line of the list allows one scanned file to
+# contain that basename, for a different script of the same name.
 #
 # Not seen: a helper that is run or sourced under a name in none of
 # these classes (helper.txt, say), and an interpreter whose name is
 # assembled at run time or passed in from the environment ($PYTHON).
+# Nor does it tell which script a file with a "names" line means: the
+# line allows the basename everywhere in that file, so such a file could
+# run the listed regeneration script unnoticed. A new "names" line is to
+# be reviewed like a new generator.
 # The check is meant to catch accidents and plain additions, not a
 # deliberate evasion.
 #
 # usr/src/tools/build/python-generators.txt is the one list of the
 # Python files and of those regeneration scripts. A tracked .py file or
 # Python "#!" script not on it fails; so does a listed file that is not
-# tracked and a listed script that no longer runs Python. The listed
-# scripts themselves are not scanned.
+# tracked, a listed script that no longer runs Python, and a "names"
+# line whose file is not tracked or no longer contains the basename.
+# The listed scripts themselves are not scanned.
 #
 # Prints every problem with its file and line and exits 1 if there is
 # one. The file list comes from git; outside a git work tree, below its
@@ -124,48 +133,18 @@ function basename(p) {
 	return p
 }
 
-# Whether the path token t names the regeneration script k: after a
-# leading component that stands for a directory ($ROOT, ${ROOT}, $(ROOT),
-# the end of "$(dirname "$0")" or "${0%/*}") and leading "." and ".."
-# components, the components of t are the last ones of k; a component
-# with a variable in it matches any one.
-function names(t, k,    nt, tc, nk, kc, i, j, first) {
-	nt = split(t, tc, "/")
-	nk = split(k, kc, "/")
-	first = 1
-	while (first <= nt && (tc[first] == "" || tc[first] == "." || tc[first] == ".." ||
-	    (first == 1 && tc[first] ~ /[$(){}]/)))
-		first++
-	if (first > nt || nt - first + 1 > nk)
-		return 0
-	j = nk
-	for (i = nt; i >= first; i--) {
-		if (tc[i] == "" || tc[i] == ".")
-			continue
-		if (j < 1)
-			return 0
-		if (index(tc[i], "$") == 0 && tc[i] != kc[j])
-			return 0
-		j--
-	}
-	return 1
-}
-
-# The regeneration script that line s names, or "".
-function script_in(s,    k, b, t, p, off, e, j) {
-	for (k in SCRIPT) {
-		b = basename(k)
+# The basename of a regeneration script that line s contains as a whole
+# file name (not next to a letter, digit, "_", ".", "-" or "+"), or "".
+# No path is looked at: any directory before the name counts.
+function script_in(s,    b, t, p, off, e) {
+	for (b in SCRIPTBASE) {
 		t = s
 		off = 0
 		while ((p = index(t, b)) > 0) {
 			e = off + p + length(b)
-			if (substr(s, e, 1) !~ /[A-Za-z0-9_.-]/) {
-				j = off + p - 1
-				while (j >= 1 && substr(s, j, 1) ~ /[A-Za-z0-9_.\/${}()-]/)
-					j--
-				if (names(substr(s, j + 1, e - j - 1), k))
-					return k
-			}
+			if ((off + p == 1 || substr(s, off + p - 1, 1) !~ /[A-Za-z0-9_.+-]/) &&
+			    substr(s, e, 1) !~ /[A-Za-z0-9_.+-]/)
+				return b
 			t = substr(t, p + 1)
 			off += p
 		}
@@ -185,7 +164,7 @@ function scan(f, only_python,    line, n, r, hit, k, found) {
 				if (only_python)
 					found = 1
 				else
-					problem(f ":1: runs Python: " line)
+					problem(f ":1: names Python: " line)
 			}
 			continue
 		}
@@ -196,13 +175,17 @@ function scan(f, only_python,    line, n, r, hit, k, found) {
 			if (only_python)
 				found = 1
 			else
-				problem(f ":" n ": runs Python (" hit "): " line)
+				problem(f ":" n ": names Python (" hit "): " line)
 		}
 		if (only_python)
 			continue
 		k = script_in(line)
-		if (k != "")
-			problem(f ":" n ": names " k ", which runs Python: " line)
+		if (k != "") {
+			if ((f SUBSEP k) in NAMES)
+				NAMESEEN[f, k] = 1
+			else
+				problem(f ":" n ": names the regeneration script " k ": " line)
+		}
 	}
 	if (r < 0)
 		problem(f ": cannot read")
@@ -233,21 +216,31 @@ BEGIN {
 		n++
 		if (line ~ /^[ \t]*(#|$)/)
 			continue
-		if (split(line, w, " ") != 2 || (w[1] != "py" && w[1] != "script")) {
-			problem(list ":" n ": not \"py <path>\" or \"script <path>\": " line)
+		nw = split(line, w, " ")
+		if (!((nw == 2 && (w[1] == "py" || w[1] == "script")) || (nw == 3 && w[1] == "names"))) {
+			problem(list ":" n ": not \"py <path>\", \"script <path>\" or \"names <file> <basename>\": " line)
 			continue
 		}
 		if (w[1] == "py") {
 			PY[w[2]] = n
 			npy++
-		} else {
+		} else if (w[1] == "script") {
 			SCRIPT[w[2]] = n
+			SCRIPTBASE[basename(w[2])] = 1
 			nscr++
+		} else {
+			NAMES[w[2], w[3]] = n
+			NAMESFILE[w[2], w[3]] = w[2]
+			NAMESBASE[w[2], w[3]] = w[3]
+			nnames++
 		}
 	}
 	if (r < 0)
 		problem(list ": cannot read")
 	close(list)
+	for (e in NAMES)
+		if (!(NAMESBASE[e] in SCRIPTBASE))
+			problem(list ":" NAMES[e] ": " NAMESBASE[e] " is not the name of a listed script")
 
 	while ((getline line < linkdirs) > 0)
 		LINKDIR[line] = 1
@@ -308,16 +301,22 @@ BEGIN {
 		else if (!scan(p, 1))
 			problem(list ":" SCRIPT[p] ": " p " runs no Python; remove it from the list")
 	}
+	for (e in NAMES) {
+		if (!(NAMESFILE[e] in TRACKED))
+			problem(list ":" NAMES[e] ": " NAMESFILE[e] " is listed but not tracked")
+		else if (!(e in NAMESEEN))
+			problem(list ":" NAMES[e] ": " NAMESFILE[e] " no longer names " NAMESBASE[e] "; remove the line")
+	}
 	if (nci == 0)
 		problem("no file under .forgejo")
 	if (nprob > 0) {
 		print "check-no-python: " nprob " problem(s)"
 		exit 1
 	}
-	printf "check-no-python: no Python in the build, check or CI path " \
+	printf "check-no-python: no line names Python in the build, check or CI files " \
 	    "(%d makefiles and fragments, %d shell scripts, %d CI files, " \
-	    "%d other files without a suffix scanned; " \
-	    "%d Python generators and %d regeneration scripts listed)\n",
-	    nmk, nsh, nci, nother, npy, nscr
+	    "%d other files without a suffix scanned; %d Python generators, " \
+	    "%d regeneration scripts and %d names entries listed)\n",
+	    nmk, nsh, nci, nother, npy, nscr, nnames
 }
 ' </dev/null
