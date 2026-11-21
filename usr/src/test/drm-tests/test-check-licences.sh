@@ -100,14 +100,39 @@ printf '// SPDX-License-Identifier: MIT\000 AND GPL-2.0\n' > "$t/nul.c"
 printf '// SPDX-License-Identifier: GPL\300x\n' > "$t/c0.c"
 printf "// SPDX-License-Identifier: MIT\n" > "$t/it's.c"
 mkdir "$t/dir.c"
-# Known weaknesses, pinned as they are today and inherited from the
-# script this one replaced. They are not wanted properties: a change that
-# refuses any of them is welcome and only has to change the expectation
-# below. A lowercase operator and two identifiers without an operator
-# are not read as an expression; only the first tag of a file counts.
+# Accepted by the script this one replaced and refused now: a lowercase
+# AND, two identifiers without an operator, and a failing second tag
+# after an accepted first one.
 printf '// SPDX-License-Identifier: GPL-2.0 and MIT\n' > "$t/weak-lowercase.c"
 printf '// SPDX-License-Identifier: GPL-2.0 MIT\n' > "$t/weak-no-operator.c"
 printf '// SPDX-License-Identifier: MIT\n// SPDX-License-Identifier: GPL-2.0-only\n' > "$t/weak-second-tag.c"
+# Operators in all upper or all lower case; mixed case is no operator.
+printf '/* SPDX-License-Identifier: GPL-2.0 or MIT */\n' > "$t/op-lower-or.c"
+printf '/* SPDX-License-Identifier: GPL-2.0 with Linux-syscall-note */\n' > "$t/op-lower-with.c"
+printf '/* SPDX-License-Identifier: GPL-2.0 Or MIT */\n' > "$t/op-mixed-or.c"
+printf '/* SPDX-License-Identifier: GPL-2.0 oR MIT */\n' > "$t/op-mixed-or2.c"
+printf '/* SPDX-License-Identifier: MIT And GPL-2.0 */\n' > "$t/op-mixed-and.c"
+# The expression must parse.
+printf '// SPDX-License-Identifier: MIT OR\n' > "$t/parse-dangling.c"
+printf '// SPDX-License-Identifier: OR MIT\n' > "$t/parse-leading.c"
+printf '// SPDX-License-Identifier: GPL-2.0 OR OR MIT\n' > "$t/parse-double.c"
+printf '// SPDX-License-Identifier: (MIT\n' > "$t/parse-open.c"
+printf '// SPDX-License-Identifier: MIT)\n' > "$t/parse-close.c"
+printf '// SPDX-License-Identifier: ()\n' > "$t/parse-empty-paren.c"
+printf '// SPDX-License-Identifier: MIT, GPL-2.0\n' > "$t/parse-comma.c"
+printf '// SPDX-License-Identifier: ((GPL-2.0+ OR BSD-3-Clause) OR (MIT))\n' > "$t/parse-nested.c"
+printf '// SPDX-License-Identifier: mit\n' > "$t/parse-lower-mit.c"
+# Every tag on the first 60 lines counts; the first failing one is named.
+printf '// SPDX-License-Identifier: MIT\n// SPDX-License-Identifier: GPL-2.0 OR MIT\n' > "$t/tags-both-ok.c"
+printf '// SPDX-License-Identifier: MIT\n// SPDX-License-Identifier: BSD-2-Clause OR MIT\n// SPDX-License-Identifier: GPL-2.0-only\n// SPDX-License-Identifier: Apache-2.0\n' > "$t/tags-second-fails.c"
+{ printf '// SPDX-License-Identifier: MIT\n'; filler 59; printf '// SPDX-License-Identifier: GPL-2.0-only\n'; } > "$t/tags-line61.c"
+{ printf '// SPDX-License-Identifier: MIT\n'; filler 58; printf '// SPDX-License-Identifier: GPL-2.0-only\n'; } > "$t/tags-line60.c"
+# A tagged file is not judged by the notices.
+printf '// SPDX-License-Identifier: GPL-2.0\n * %s\n' "$MIT_NOTICE" > "$t/tags-notice.c"
+# The header line of three unmodified upstream headers.
+printf '/* SPDX-License-Identifier: GPL-2.0 or MIT */\n' > "$t/drm_client.h"
+printf '/* SPDX-License-Identifier: GPL-2.0 or MIT */\n' > "$t/drm_client_event.h"
+printf '/* SPDX-License-Identifier: GPL-2.0 or MIT */\n' > "$t/drm_panic.h"
 
 # Runs the check on the list in file $1; sets out and st.
 run() {
@@ -183,9 +208,31 @@ one c0.c 1 "SPDX 'GPL$(printf "\357\277\275")x' is not MIT-compatible"
 one "it's.c" 0 ''
 one missing.c 1 "cannot read $t/missing.c"
 one dir.c 1 "cannot read $t/dir.c"
-one weak-lowercase.c 0 ''
-one weak-no-operator.c 0 ''
-one weak-second-tag.c 0 ''
+one weak-lowercase.c 1 "SPDX 'GPL-2.0 and MIT' is not MIT-compatible"
+one weak-no-operator.c 1 "SPDX 'GPL-2.0 MIT' is not MIT-compatible"
+one weak-second-tag.c 1 "SPDX 'GPL-2.0-only' is not MIT-compatible"
+one op-lower-or.c 0 ''
+one op-lower-with.c 1 "SPDX 'GPL-2.0 with Linux-syscall-note' is not MIT-compatible"
+one op-mixed-or.c 1 "SPDX 'GPL-2.0 Or MIT' is not MIT-compatible"
+one op-mixed-or2.c 1 "SPDX 'GPL-2.0 oR MIT' is not MIT-compatible"
+one op-mixed-and.c 1 "SPDX 'MIT And GPL-2.0' is not MIT-compatible"
+one parse-dangling.c 1 "SPDX 'MIT OR' is not MIT-compatible"
+one parse-leading.c 1 "SPDX 'OR MIT' is not MIT-compatible"
+one parse-double.c 1 "SPDX 'GPL-2.0 OR OR MIT' is not MIT-compatible"
+one parse-open.c 1 "SPDX '(MIT' is not MIT-compatible"
+one parse-close.c 1 "SPDX 'MIT)' is not MIT-compatible"
+one parse-empty-paren.c 1 "SPDX '()' is not MIT-compatible"
+one parse-comma.c 1 "SPDX 'MIT, GPL-2.0' is not MIT-compatible"
+one parse-nested.c 0 ''
+one parse-lower-mit.c 1 "SPDX 'mit' is not MIT-compatible"
+one tags-both-ok.c 0 ''
+one tags-second-fails.c 1 "SPDX 'GPL-2.0-only' is not MIT-compatible"
+one tags-line61.c 0 ''
+one tags-line60.c 1 "SPDX 'GPL-2.0-only' is not MIT-compatible"
+one tags-notice.c 1 "SPDX 'GPL-2.0' is not MIT-compatible"
+one drm_client.h 0 ''
+one drm_client_event.h 0 ''
+one drm_panic.h 0 ''
 
 # Every case above again, as one list. nul.c is in it, so every file is
 # read the way files are read when one of them holds a NUL, and the

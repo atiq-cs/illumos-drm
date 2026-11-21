@@ -3,21 +3,33 @@
 # SPDX-License-Identifier: MIT
 # Copyright 2026 The illumos-drm authors
 #
-# Checks that Linux files built into i915n are MIT-compatible: an SPDX
-# expression that is MIT or offers MIT as an alternative ("GPL-2.0 OR
-# MIT"; an "AND", a "WITH" or a missing MIT refuses), or, without SPDX,
-# the MIT permission notice or the HPND one ("Permission to use, copy,
-# modify, distribute, and sell"). Prints every refused file and exits 1
-# if any.
+# Checks that Linux files built into i915n are MIT-compatible: every SPDX
+# expression is MIT or offers MIT as an alternative ("GPL-2.0 OR MIT"),
+# or, without SPDX, the file has the MIT permission notice or the HPND
+# one ("Permission to use, copy, modify, distribute, and sell"). Prints
+# every refused file and exits 1 if any.
 #
 #   check-licences.sh <linux tree> <file of tree-relative paths>
 #
 # The list may be /dev/fd/0. Blank lines are skipped. Each file is read
 # as UTF-8 text: the head is its first 6000 characters (CR LF and CR
 # count as one line break, an invalid byte sequence as one character);
-# the SPDX tag is looked for on the first 60 lines of the head, which are
+# SPDX tags are looked for on the first 60 lines of the head, which are
 # split at every Unicode line break; without a tag the head must contain
 # one of the two notices.
+#
+# Every tag on those lines must pass, and the refusal names the first
+# one that does not. An expression passes if it parses, has no AND and
+# no WITH, and one of its identifiers is exactly MIT. It parses if it is
+# one or more identifiers (runs of letters, digits, ".", "+" and "-")
+# joined by OR, with balanced parentheses around sub-expressions. An
+# operator is a word in all upper or all lower case: OR or or, AND or
+# and, WITH or with. The same word in mixed case (Or, oR, And) is
+# neither an operator nor an identifier, so the expression does not
+# parse. The older rule only looked at the first tag, did not see a
+# lowercase AND and did not need an operator between identifiers; it
+# accepted "GPL-2.0 and MIT", "GPL-2.0 MIT" and an MIT tag followed by a
+# GPL tag on a later line.
 #
 # POSIX awk in the C locale, byte by byte. nawk is used where it exists,
 # since on illumos /usr/bin/awk may be the old awk (oawk), which has no
@@ -79,18 +91,66 @@ function spdx_expr(s,    i, r, t, v) {
 	return t
 }
 
-function spdx_ok(e,    w, n, k, mit) {
-	gsub(/[()]/, " ", e)
-	gsub(WSANY, " ", e)
-	n = split(e, w, " ")
-	mit = 0
-	for (k = 1; k <= n; k++) {
-		if (w[k] == "AND" || w[k] == "WITH")
+# The operator a word stands for: "OR", "AND" or "WITH" for the word in
+# all upper or all lower case, "?" for one of them in mixed case (not an
+# operator, and no identifier either), "" for any other word.
+function operator(w,    l) {
+	l = tolower(w)
+	if (l != "or" && l != "and" && l != "with")
+		return ""
+	if (w == l || w == toupper(w))
+		return toupper(w)
+	return "?"
+}
+
+# expr: term, then any number of OR term; term: an identifier or a
+# parenthesised expr. Reads TOK[POS..NTOK]; sets HASMIT for an identifier
+# that is exactly MIT; returns 0 on a parse error.
+function p_expr() {
+	if (!p_term())
+		return 0
+	while (POS <= NTOK && operator(TOK[POS]) == "OR") {
+		POS++
+		if (!p_term())
 			return 0
-		if (w[k] == "MIT")
-			mit = 1
 	}
-	return mit
+	return 1
+}
+
+function p_term(    w) {
+	if (POS > NTOK)
+		return 0
+	w = TOK[POS]
+	if (w == "(") {
+		POS++
+		if (!p_expr() || POS > NTOK || TOK[POS] != ")")
+			return 0
+		POS++
+		return 1
+	}
+	if (operator(w) != "" || w !~ /^[A-Za-z0-9.+-]+$/)
+		return 0
+	if (w == "MIT")
+		HASMIT = 1
+	POS++
+	return 1
+}
+
+# Accepted: the expression has no AND and no WITH, parses, and one of its
+# identifiers is MIT.
+function spdx_ok(e,    k, op) {
+	gsub(/\(/, " ( ", e)
+	gsub(/\)/, " ) ", e)
+	gsub(WSANY, " ", e)
+	NTOK = split(e, TOK, " ")
+	for (k = 1; k <= NTOK; k++) {
+		op = operator(TOK[k])
+		if (op == "AND" || op == "WITH")
+			return 0
+	}
+	POS = 1
+	HASMIT = 0
+	return p_expr() && POS > NTOK && HASMIT
 }
 
 function nonprintable(cp) {
@@ -147,17 +207,29 @@ function pyrepr(s,    q, out, i, n, c, b, len, cp, k) {
 	return out q
 }
 
-# Ends the current line of the head; checks it for the tag if it is
-# one of the first 60.
-function endline() {
+# Ends the current line of the head. On the first 60 lines every tag is
+# judged; the first one that fails is kept in expr.
+function endline(    e) {
 	head = head cur "\n"
 	nlines++
-	if (nlines <= 60 && !tagged) {
-		expr = spdx_expr(cur)
-		if (found)
+	if (nlines <= 60 && !failed) {
+		e = spdx_expr(cur)
+		if (found) {
 			tagged = 1
+			if (!spdx_ok(e)) {
+				failed = 1
+				expr = e
+			}
+		}
 	}
 	cur = ""
+}
+
+# Whether reading the head can stop: it is full, a tag has failed, or
+# the 60 lines of tags are past in a file that has a tag (such a file is
+# not judged by the notices).
+function headdone() {
+	return failed || (tagged && nlines >= 60)
 }
 
 # Appends one character to the head; returns 1 once the head is full.
@@ -254,27 +326,27 @@ function decode(s,    n, i, b, c, need, lo, hi, k, ok) {
 # line break.
 function readhead(f,    s, st, q, cmd) {
 	head = cur = ""
-	nch = nlines = tagged = 0
+	nch = nlines = tagged = failed = 0
 	expr = ""
 	if (NUL) {
 		q = f
 		gsub(/\047/, "\047\"\047\"\047", q)
 		cmd = "tr \047\\000\\300\047 \047\\300\\301\047 < \047" q "\047"
 		while ((st = (cmd | getline s)) > 0) {
-			if (decode(s) || tagged)
+			if (decode(s) || headdone())
 				break
 		}
 		close(cmd)
 	} else {
 		while ((st = (getline s < f)) > 0) {
-			if (decode(s) || tagged)
+			if (decode(s) || headdone())
 				break
 		}
 		close(f)
 	}
 	if (st < 0)
 		return -1
-	if (cur != "" && !tagged)
+	if (cur != "" && !headdone())
 		endline()
 	return 0
 }
@@ -341,7 +413,7 @@ BEGIN {
 			print "check-licences: " rel ": cannot read " path
 			bad++
 		} else if (tagged) {
-			if (!spdx_ok(expr)) {
+			if (failed) {
 				print "check-licences: " rel ": SPDX " \
 				    pyrepr(expr) " is not MIT-compatible"
 				bad++
