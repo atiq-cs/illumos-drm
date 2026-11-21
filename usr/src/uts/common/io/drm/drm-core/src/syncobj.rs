@@ -617,4 +617,31 @@ mod tests {
         a.drain(&ctx);
         assert_eq!(a.stats.live(), [0; 8]);
     }
+
+    /// A new timeline point whose links have both signalled signals while
+    /// it is built and drops its link to the previous fence at once, so
+    /// `add_point` holds the last reference to the fence it replaces: a
+    /// signalled fence of another domain is parked on that domain, whose
+    /// drain destroys and publishes it.
+    #[test]
+    fn add_point_parks_the_replaced_fence_of_another_domain() {
+        let ctx = sleep();
+        let a = FenceDomain::new_test(&ctx);
+        let b = FenceDomain::new_test(&ctx);
+        let s = create(&a, false, &ctx).unwrap();
+        s.replace_fence(Some(Fence::signaled_stub(&b, &ctx).unwrap()), &ctx);
+        b.publish();
+        let before = b.publishes();
+        s.signal(7, &ctx).unwrap();
+        assert_eq!(b.stats.fences.load(Ordering::SeqCst), 1, "parked, not destroyed in passing");
+        assert_eq!(b.stats.deferred.load(Ordering::SeqCst), 1);
+        b.drain(&ctx);
+        assert_eq!(b.stats.live(), [0; 8]);
+        assert_eq!(b.published_live(), [0; 8], "its domain is published");
+        assert_eq!(b.publishes(), before + 1);
+        drop(s);
+        a.drain(&ctx);
+        assert_eq!(a.stats.live(), [0; 8]);
+        assert_eq!(KArc::strong_count(&b), 1);
+    }
 }
