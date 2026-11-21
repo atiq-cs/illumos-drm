@@ -338,11 +338,11 @@ impl<O: GemObject> SyncCore<O> {
         let sf = match SyncFile::new(fence.clone(), name, ctx) {
             Ok(sf) => sf,
             Err(e) => {
-                fence.put(Ctx::Sleep(ctx));
+                fence.put_for(&self.domain, Ctx::Sleep(ctx));
                 return Err(e);
             }
         };
-        fence.put(Ctx::Sleep(ctx));
+        fence.put_for(&self.domain, Ctx::Sleep(ctx));
         let flags = FdFlags { write: false, cloexec };
         self.anon.open_fd(&self.dev, AnonObj::SyncFile(sf), flags, arg, &self.domain.stats, ctx)
     }
@@ -375,7 +375,7 @@ impl<O: GemObject> SyncCore<O> {
             if e == Errno::EBADF || e == Errno::EINVAL || e == Errno::ENOTSUP { Errno::ENOENT } else { e }
         })?;
         let merged = sync_file::merge(&self.domain, sf.fence(), &other, ctx);
-        other.put(Ctx::Sleep(ctx));
+        other.put_for(&self.domain, Ctx::Sleep(ctx));
         let merged = merged?;
         let name = d.get().name;
         self.export_sync_file(

@@ -70,6 +70,17 @@
 //! release never waits for a callback on the processor or thread it
 //! interrupted.
 //!
+//! A release runs for one domain (the module domain for the facade), which
+//! publishes afterwards. A proxy's core fence may belong to another (a
+//! device's, from `drm_illumos_fence_create`): the release then destroys
+//! that fence itself if it held the last reference and publishes that
+//! domain once if the destruction or the proxy's relay changed its
+//! counters: the relay is a callback on the core fence, whose counter
+//! changes whether the release removes it or it ran before (in the
+//! signaller's context, which publishes nothing of that domain). The release
+//! of an unarmed proxy that only drops a reference publishes nothing. Fences of yet another domain that the destruction meets are
+//! parked on their own domains, as [`crate::fence`] describes.
+//!
 //! The logic is tested on the host with mock ops and real threads
 //! (`tests` below); the kernel module's `dma_fence_*` functions are thin
 //! wrappers.
@@ -108,7 +119,7 @@ const MAGIC: u64 = 0x646d_615f_6663_6531; // "dma_fce1"
 /// The tail: `[0]` the [`FenceCore`], `[1]` its check, `[2..4]` the
 /// deferred-release node.
 const TAIL_DEFER: usize = 2;
-const _: () = assert!(RawDefer::SIZE == 2 * size_of::<u64>());
+const _: () = assert!(RawDefer::<FenceDomain>::SIZE == 2 * size_of::<u64>());
 const _: () = assert!(size_of::<[u64; 4]>() == 32);
 const _: () = assert!(offset_of!(f::dma_fence_cb, node) == 0);
 
@@ -694,7 +705,7 @@ pub unsafe fn put(fence: *mut f::dma_fence, ctx: Ctx<'_>, domain: &FenceDomain) 
     let inline = matches!(ctx, Ctx::Sleep(_)) && !unsafe { lk::owned(lock_of(fence)) } && !relay_armed(fence);
     match ctx {
         // SAFETY: the last reference.
-        Ctx::Sleep(s) if inline => unsafe { release(fence, s) },
+        Ctx::Sleep(s) if inline => unsafe { release(fence, s, domain) },
         // SAFETY: the last reference.
         _ => unsafe { defer(fence, domain) },
     }
@@ -738,12 +749,12 @@ pub unsafe fn put_deferred(fence: *mut f::dma_fence, domain: Option<&FenceDomain
     }
 }
 
-unsafe fn run_release(node: NonNull<RawDefer>, ctx: &Sleepable) {
+unsafe fn run_release(node: NonNull<RawDefer<FenceDomain>>, owner: &FenceDomain, ctx: &Sleepable) {
     let off = offset_of!(f::dma_fence, __core) + TAIL_DEFER * size_of::<u64>();
     // SAFETY: the node was parked by defer() at this offset of a structure.
     let fence = unsafe { (node.as_ptr() as *mut u8).sub(off) } as *mut f::dma_fence;
     // SAFETY: the structure's last reference was handed to the drain.
-    unsafe { release(fence, ctx) };
+    unsafe { release(fence, ctx, owner) };
 }
 
 /// Parks the release of `fence` on `domain`'s task queue.
@@ -753,17 +764,21 @@ unsafe fn run_release(node: NonNull<RawDefer>, ctx: &Sleepable) {
 unsafe fn defer(fence: *mut f::dma_fence, domain: &FenceDomain) {
     // SAFETY: the tail's node belongs to the release from now on.
     unsafe {
-        let node = NonNull::new_unchecked(tail(fence).add(TAIL_DEFER) as *mut RawDefer);
+        let node = NonNull::new_unchecked(tail(fence).add(TAIL_DEFER) as *mut RawDefer<FenceDomain>);
         domain.defer_raw(node, run_release);
     }
 }
 
 /// Releases a structure whose last reference is gone. Thread context, the
-/// fence's lock not held.
+/// fence's lock not held. `on` is the domain the release runs for, which
+/// publishes its counters afterwards: the one whose drain runs it, or the
+/// one [`put`] was given. A proxy's core fence of another domain is
+/// published here when the release changed its counters (see the comment
+/// at its put).
 ///
 /// # Safety
 /// The caller owns the structure (its count is zero).
-pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable) {
+pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable, on: &FenceDomain) {
     // SAFETY: the caller's contract.
     unsafe {
         let l = lock_of(fence);
@@ -784,12 +799,22 @@ pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable) {
             cf.set_origin(0);
         }
         if let Some(core) = take_core(fence) {
+            // Whether the relay was armed: then it changed the core fence's
+            // `callbacks` counter, once, either here (removed before it
+            // ran) or when it ran, in the signaller's context, which
+            // publishes nothing of the core fence's domain.
+            let mut armed = false;
             if let (Some(r), Some(cf)) = (&core.relay, core.fence())
                 && core.relayed.load(Ordering::Acquire)
             {
+                armed = true;
                 // Waits for a relay that runs now on another thread: the
                 // release of a proxy with an armed relay runs only on the
-                // task queue (see put), and the relay never releases.
+                // task queue (see put), and the relay never releases. A
+                // relay the signaller has taken off the list counts as
+                // running (Fence::mark_signaled), and its counter is
+                // decremented before it is marked done, so after this
+                // returns the decrement is visible to the publish below.
                 #[cfg(test)]
                 let before = r.has_run();
                 let removed = cf.remove_callback(r, ctx);
@@ -800,7 +825,29 @@ pub unsafe fn release(fence: *mut f::dma_fence, ctx: &Sleepable) {
                 let _ = removed;
             }
             if let Some(f) = (*core.fence.get()).take() {
-                f.put(Ctx::Sleep(ctx));
+                // A core fence of another domain than `on` (a proxy of a
+                // device's fence, from drm_illumos_fence_create) has
+                // counters that `on` does not publish. This release acts
+                // for that domain: it destroys the fence here if this was
+                // its last reference, then publishes the domain once if the
+                // destruction or the relay (removed here, or run before)
+                // changed its counters. A put of an unarmed proxy that only
+                // drops a reference (another proxy of the fence holds one)
+                // publishes nothing. Fences of a third
+                // domain that the destruction meets (array members) are
+                // parked on their own domains, whose drains publish them
+                // (FenceInner's drop). A same-domain fence (a native
+                // fence's shadow) is left to `on`. The clone keeps the
+                // domain alive across the put, which may drop the fence's
+                // reference; it is not the last, as the device holds its
+                // own until no fence of the domain is left.
+                let other = (!ptr::eq(&**f.domain(), on)).then(|| f.domain().clone());
+                let destroyed = f.put_destroys(ctx);
+                if let Some(d) = other
+                    && (destroyed || armed)
+                {
+                    d.publish();
+                }
             }
             drop(core);
         }

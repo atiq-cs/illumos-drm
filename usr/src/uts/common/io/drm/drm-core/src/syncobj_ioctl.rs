@@ -228,7 +228,7 @@ impl<O: GemObject> SyncCore<O> {
                 .sync_file_fence(fd, arg.io(), ctx)
                 .map_err(|e| if e == Errno::EBADF { Errno::EINVAL } else { e })?;
             let Some(s) = self.so_find(c, a.get().handle)? else {
-                fence.put(Ctx::Sleep(ctx));
+                fence.put_for(&self.domain, Ctx::Sleep(ctx));
                 return Err(Errno::ENOENT);
             };
             s.replace_fence(Some(fence), ctx);

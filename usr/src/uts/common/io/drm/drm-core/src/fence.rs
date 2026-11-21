@@ -44,6 +44,18 @@
 //!   kernel context (`mutex(9F)`). Destroying a fence also drops the fences
 //!   it holds (array members, chain links) iteratively, so a long chain
 //!   cannot overflow the kernel stack.
+//! * A fence is destroyed at once only on behalf of its own domain, whose
+//!   counters the destroyer (or its caller) then publishes; the last
+//!   reference to a fence of another domain goes to that domain's list,
+//!   and its drain destroys the fence and publishes that domain (see
+//!   [`FenceDomain::publish`]). [`Fence::put_for`] applies this for a caller
+//!   that acts for one domain; a fence dropping the fences it holds applies
+//!   it with its own domain, both when it is destroyed and when a signalled
+//!   chain point lets go of its links. Pushing onto the list needs no
+//!   memory and no lock (see [`crate::defer`]); scheduling the drain then
+//!   attempts a no-sleep allocation and dispatch, which every context may
+//!   do. If that fails, the fence waits on the list for that domain's next
+//!   push, barrier, quiesce or (for a device) thread-context entry point.
 //!
 //! # Callbacks
 //!
@@ -95,7 +107,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU32, 
 
 use ddi::{Errno, IntrPriority, Sleepable};
 
-use crate::defer::{Ctx, DeferLink, DeferList, Deferrable, RawDefer, RawDeferList};
+use crate::defer::{Ctx, DeferLink, DeferList, Deferrable, RawDefer, RawDeferList, RawRun};
 use crate::karc::{KArc, KArcLast};
 use crate::ksync::{self, KCondVar, KMutex, Nanos, Wake};
 use crate::kvec::KVec;
@@ -217,7 +229,7 @@ pub struct FenceDomain {
     pri: Option<IntrPriority>,
     deferred: DeferList<FenceInner>,
     /// Releases of C fence structures parked in interrupt context.
-    raw: RawDeferList,
+    raw: RawDeferList<FenceDomain>,
     /// Held by a drain while it runs parked releases, so that
     /// [`FenceDomain::barrier`] waits for one in progress.
     drain_lock: KMutex<()>,
@@ -227,6 +239,13 @@ pub struct FenceDomain {
     /// The `sync` kstat the counters are copied to.
     #[cfg(not(test))]
     kstat: Option<ddi::TypedKstat<SyncKstat>>,
+    /// The live counters as [`FenceDomain::publish`] last copied them,
+    /// standing in for the kstat on the host.
+    #[cfg(test)]
+    published: [AtomicU64; 8],
+    /// Calls of [`FenceDomain::publish`] so far, on the host.
+    #[cfg(test)]
+    publishes: AtomicU64,
 }
 
 /// A raw pointer to the domain for the drain task.
@@ -313,6 +332,8 @@ impl FenceDomain {
                 drain_lock: KMutex::new(()),
                 drain_scheduled: AtomicBool::new(false),
                 stats: SyncStats::default(),
+                published: [const { AtomicU64::new(0) }; 8],
+                publishes: AtomicU64::new(0),
             },
             ctx,
         )
@@ -344,7 +365,7 @@ impl FenceDomain {
     ///
     /// # Safety
     /// As [`RawDeferList::push`].
-    pub unsafe fn defer_raw(&self, node: NonNull<RawDefer>, run: unsafe fn(NonNull<RawDefer>, &Sleepable)) {
+    pub unsafe fn defer_raw(&self, node: NonNull<RawDefer<FenceDomain>>, run: RawRun<FenceDomain>) {
         SyncStats::inc(&self.stats.deferred);
         // SAFETY: the caller's contract.
         unsafe { self.raw.push(node, run) };
@@ -391,7 +412,7 @@ impl FenceDomain {
         // were deferred themselves), and destroying a fence never parks a
         // raw release, so raw first, then the fences, until both are empty.
         while !self.deferred.is_empty() || !self.raw.is_empty() {
-            self.raw.drain(ctx);
+            self.raw.drain(self, ctx);
             drop(self.deferred.take_all(ctx));
         }
         #[cfg(test)]
@@ -400,8 +421,27 @@ impl FenceDomain {
     }
 
     /// Copies the counters to the `sync` kstat. Thread context (the kstat
-    /// mutex is adaptive); a no-op on the host.
+    /// mutex is adaptive); on the host it records the live counters
+    /// for `FenceDomain::published_live`.
+    ///
+    /// The kstat is a copy, refreshed only here: by the core's entry points
+    /// that change the counters (sync object, sync file and PRIME ioctls,
+    /// closes, detach), by a drain after its releases, and by the release
+    /// of a proxy whose core fence belongs to another domain than the one
+    /// the release runs for, when it destroyed that fence or the proxy's
+    /// relay had been armed (removed by the release, or run before it)
+    /// (`cfence::release`). A fence of another domain that
+    /// any other destroyer meets (an array member, a chain link, a sync
+    /// object's fence) is not destroyed in passing but parked on its own
+    /// domain, so that its drain publishes it (see the module
+    /// documentation). The driver-ioctl path itself does not publish.
     pub fn publish(&self) {
+        #[cfg(test)]
+        self.publishes.fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
+        for (p, v) in self.published.iter().zip(self.stats.live()) {
+            p.store(v, Ordering::Relaxed);
+        }
         #[cfg(not(test))]
         if let Some(k) = &self.kstat {
             let s = &self.stats;
@@ -425,6 +465,19 @@ impl FenceDomain {
         }
     }
 
+    /// The live counters as last published (the kstat's view), for host
+    /// tests.
+    #[cfg(test)]
+    pub fn published_live(&self) -> [u64; 8] {
+        self.published.each_ref().map(|a| a.load(Ordering::Relaxed))
+    }
+
+    /// The number of publications so far, for host tests.
+    #[cfg(test)]
+    pub fn publishes(&self) -> u64 {
+        self.publishes.load(Ordering::Relaxed)
+    }
+
     /// Waits for a drain task that runs now, then drains what is parked,
     /// after any drain in progress on another thread (the drain lock):
     /// once this returns, every release parked before the call has run.
@@ -446,9 +499,27 @@ impl FenceDomain {
     /// dispatches the drain (see `Fence::defer_put`). A release racing with
     /// detach therefore makes the detach fail rather than free the domain
     /// under it; drivers stop their signallers in `before_detach`.
+    ///
+    /// A fence of this domain that another domain's destruction parked
+    /// here holds a reference to the domain until this drain destroys it,
+    /// so it is either destroyed here or makes the detach fail. Conversely
+    /// a fence of this domain held (through a nesting of arrays) by a
+    /// fence parked on another domain stays live until that domain's drain
+    /// has run and parked it back here: the detach is refused until the
+    /// drains of the other domains involved have run, possibly several
+    /// times for deeper nestings, and a retry succeeds after that. A
+    /// failed dispatch on another domain with no later activity there can
+    /// delay that indefinitely; nothing is freed while referenced.
     #[cfg(not(test))]
     pub fn quiesce(this: &KArc<FenceDomain>, ctx: &Sleepable) -> Result<(), [u64; 8]> {
         this.tq.wait(ctx);
+        Self::settle(this, ctx)
+    }
+
+    /// [`FenceDomain::quiesce`] after its wait for the task queue: drains,
+    /// then reports what is left. On the host, where there is no task
+    /// queue, it stands for the whole detach check.
+    pub(crate) fn settle(this: &KArc<FenceDomain>, ctx: &Sleepable) -> Result<(), [u64; 8]> {
         this.drain(ctx);
         let live = this.stats.live();
         if live.iter().any(|n| *n != 0) || KArc::strong_count(this) != 1 || !this.raw.is_empty() {
@@ -655,8 +726,12 @@ impl Drop for FenceInner {
     /// the module documentation). The fences it holds are released here
     /// too, iteratively: a fence whose last reference goes is linked onto a
     /// local stack through `work_next` instead of being dropped from inside
-    /// this drop.
+    /// this drop. Only fences of this fence's own domain go there; the last
+    /// reference to a fence of another domain is parked on that domain
+    /// (see the module documentation), so every fence destroyed here
+    /// changes the counters of the one domain the destroyer publishes.
     fn drop(&mut self) {
+        let own: *const FenceDomain = &*self.domain;
         let stats = &self.domain.stats;
         SyncStats::dec(&stats.fences);
         match self.kind {
@@ -677,21 +752,30 @@ impl Drop for FenceInner {
             }
         }
         let mut stack = DeadStack(ptr::null_mut());
-        self.take_children(&mut |f| stack.push(f));
+        self.take_children(&mut |f| stack.push(f, own));
         while let Some(mut last) = stack.pop() {
-            KArcLast::get_mut(&mut last).take_children(&mut |f| stack.push(f));
+            // Of the domain `own`, as everything on the stack.
+            KArcLast::get_mut(&mut last).take_children(&mut |f| stack.push(f, own));
             // Its own drop finds no children left.
             drop(last);
         }
     }
 }
 
-/// Fences whose last reference went while another fence was destroyed,
-/// linked through `work_next` (free once a fence is dead).
+/// Fences of one domain whose last reference went while another fence of
+/// that domain was destroyed, linked through `work_next` (free once a fence
+/// is dead).
 struct DeadStack(*mut FenceInner);
 
 impl DeadStack {
-    fn push(&mut self, f: Fence) {
+    /// Drops `f`, a fence the dying fence held: a fence of `own` whose last
+    /// reference this was is stacked to be destroyed here; a fence of
+    /// another domain is parked on its own (its drain publishes it).
+    fn push(&mut self, f: Fence, own: *const FenceDomain) {
+        if !ptr::eq(&**f.domain(), own) {
+            Fence::defer_put(f.into_arc());
+            return;
+        }
         if let Some(last) = KArc::release(f.into_arc()) {
             let p = KArcLast::into_raw(last);
             // SAFETY: we own the dead fence; its link is ours.
@@ -777,6 +861,34 @@ impl Fence {
                 }
             }
             Ctx::Atomic(_) => Fence::defer_put(self.into_arc()),
+        }
+    }
+
+    /// Drops the reference on behalf of `on`, the domain whose counters
+    /// the caller publishes afterwards (a device's entry point, a fence
+    /// letting go of the fences it holds): [`Fence::put`] for a fence of
+    /// `on`; for a fence of another domain the last reference is parked on
+    /// that domain, whose drain destroys the fence and publishes it. Any
+    /// context; never allocates, never blocks for a fence of another
+    /// domain.
+    pub fn put_for(self, on: &FenceDomain, ctx: Ctx<'_>) {
+        if ptr::eq(&**self.domain(), on) {
+            self.put(ctx);
+        } else {
+            Fence::defer_put(self.into_arc());
+        }
+    }
+
+    /// Drops the reference in thread context and reports whether it was
+    /// the last, that is whether the fence was destroyed. For a caller that
+    /// publishes the fence's domain itself when it was (`cfence::release`).
+    pub(crate) fn put_destroys(self, _ctx: &Sleepable) -> bool {
+        match KArc::release(self.into_arc()) {
+            Some(last) => {
+                drop(last);
+                true
+            }
+            None => false,
         }
     }
 
@@ -1254,7 +1366,9 @@ impl FenceCallback for Completer {
         let done = complete_one(&target, fence);
         if let Some(c) = target.chain_data() {
             // The previous point has been reached: the link is no longer
-            // needed (Linux collects it on the next chain walk).
+            // needed (Linux collects it on the next chain walk). Never the
+            // last reference: the signaller holds `fence`, so a plain put
+            // destroys nothing here, whatever its domain.
             let prev = {
                 let mut g = c.prev.lock();
                 if g.as_ref().is_some_and(|p| Fence::ptr_eq(p, fence)) { g.take() } else { None }
@@ -1328,14 +1442,15 @@ impl Worklist {
             if let Kind::Chain(c) = &f.inner().kind {
                 // A signalled point needs neither link any more; dropping
                 // them keeps timelines short (Linux's chain walk does the
-                // same garbage collection).
+                // same garbage collection), a link to a fence of another
+                // domain parked on that domain.
                 let prev = c.prev.lock().take();
                 let own = c.fence.lock().take();
                 if let Some(x) = prev {
-                    x.put(ctx);
+                    x.put_for(f.domain(), ctx);
                 }
                 if let Some(x) = own {
-                    x.put(ctx);
+                    x.put_for(f.domain(), ctx);
                 }
             }
             while let Some(h) = NonNull::new(cb) {
@@ -1347,10 +1462,13 @@ impl Worklist {
                 };
                 // SAFETY: as above. DONE is published before the reference
                 // is dropped, and the owner's handle keeps the node alive for
-                // remove_callback.
+                // remove_callback. The counter is decremented before DONE
+                // (a release store), so that a remove_callback that waited
+                // for this callback (an acquire load of DONE) and then
+                // publishes the domain sees the decrement.
                 unsafe {
-                    (*h.as_ptr()).state.store(CB_DONE, Ordering::Release);
                     SyncStats::dec(&f.inner().domain.stats.callbacks);
+                    (*h.as_ptr()).state.store(CB_DONE, Ordering::Release);
                     ((*h.as_ptr()).release)(h);
                 }
                 if let Some(n) = next {
@@ -1798,5 +1916,67 @@ mod tests {
         assert_eq!(d.stats.fences.load(Ordering::SeqCst), 1, "parked, not destroyed");
         assert_eq!(d.stats.deferred.load(Ordering::SeqCst), 1);
         finish(d);
+    }
+
+    /// A chain point signalled in thread context lets go of its links; a
+    /// link that is the last reference to a fence of another domain is
+    /// parked on that domain, whose drain destroys and publishes it. Here
+    /// both links are of other domains and already signalled, so the point
+    /// signals while it is created (as a sync object's new timeline point
+    /// does) and drops both at once.
+    #[test]
+    fn a_signalled_chain_point_parks_links_of_other_domains() {
+        let ctx = sleep();
+        let a = FenceDomain::new_test(&ctx);
+        let b = FenceDomain::new_test(&ctx);
+        let c = FenceDomain::new_test(&ctx);
+        let prev = Fence::new(&b, b.alloc_contexts(1), 1, &ctx).unwrap();
+        let own = Fence::new(&c, c.alloc_contexts(1), 1, &ctx).unwrap();
+        prev.signal(Ctx::Sleep(&ctx));
+        own.signal(Ctx::Sleep(&ctx));
+        b.publish();
+        c.publish();
+        let (b0, c0) = (b.publishes(), c.publishes());
+        let node = Fence::chain(&a, Some(prev), own, 2, &ctx).unwrap();
+        assert!(node.is_signaled());
+        assert_eq!(node.chain_prev().map(|p| p.seqno()), None, "the links are gone");
+        assert_eq!(b.stats.live()[0], 1, "the previous point waits on its own domain");
+        assert_eq!(c.stats.live()[0], 1, "the point's fence waits on its own domain");
+        b.drain(&ctx);
+        c.drain(&ctx);
+        assert_eq!(b.published_live(), [0; 8], "the previous point's domain is published");
+        assert_eq!(c.published_live(), [0; 8], "the point's fence's domain is published");
+        assert_eq!((b.publishes(), c.publishes()), (b0 + 1, c0 + 1));
+        node.put(Ctx::Sleep(&ctx));
+        finish(a);
+        finish(b);
+        finish(c);
+    }
+
+    /// The same when the point signals later, because its previous point
+    /// does, in thread context: the point's own fence, of another domain
+    /// and signalled before, is held only by the point and parked.
+    #[test]
+    fn a_chain_point_signalled_later_parks_its_fence_of_another_domain() {
+        let ctx = sleep();
+        let a = FenceDomain::new_test(&ctx);
+        let c = FenceDomain::new_test(&ctx);
+        let prev = Fence::new(&a, a.alloc_contexts(1), 1, &ctx).unwrap();
+        let own = Fence::new(&c, c.alloc_contexts(1), 1, &ctx).unwrap();
+        own.signal(Ctx::Sleep(&ctx));
+        let node = Fence::chain(&a, Some(prev.clone()), own, 2, &ctx).unwrap();
+        assert!(!node.is_signaled());
+        c.publish();
+        let c0 = c.publishes();
+        prev.signal(Ctx::Sleep(&ctx));
+        assert!(node.is_signaled());
+        assert_eq!(c.stats.live()[0], 1, "parked on its own domain");
+        c.drain(&ctx);
+        assert_eq!(c.published_live(), [0; 8]);
+        assert_eq!(c.publishes(), c0 + 1);
+        prev.put(Ctx::Sleep(&ctx));
+        node.put(Ctx::Sleep(&ctx));
+        finish(a);
+        finish(c);
     }
 }

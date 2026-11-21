@@ -196,27 +196,32 @@ pub fn put<T: Deferrable>(r: KArc<T>, ctx: Ctx<'_>, list: &DeferList<T>) -> Put 
 /// structure of a driver's (a C `struct dma_fence`) whose release must run
 /// in thread context. The node lives inside that structure (in its private
 /// tail), so parking it needs no memory, and `run` is called once, by the
-/// drain, with the node's address; it may free the memory around the node.
+/// drain, with the node's address and the list's owner (`O`, a fence
+/// domain); it may free the memory around the node.
 #[repr(C)]
-pub struct RawDefer {
-    next: AtomicPtr<RawDefer>,
-    run: Option<unsafe fn(NonNull<RawDefer>, &Sleepable)>,
+pub struct RawDefer<O> {
+    next: AtomicPtr<RawDefer<O>>,
+    run: Option<RawRun<O>>,
 }
 
-impl RawDefer {
+impl<O> RawDefer<O> {
     /// The node's size, which the structures that embed one reserve.
-    pub const SIZE: usize = core::mem::size_of::<RawDefer>();
+    pub const SIZE: usize = core::mem::size_of::<RawDefer<O>>();
 }
+
+/// The release of a parked [`RawDefer`] node, called with the owner of the
+/// list that drains it.
+pub type RawRun<O> = unsafe fn(NonNull<RawDefer<O>>, &O, &Sleepable);
 
 /// A lock-free list of [`RawDefer`] nodes, pushed from any context and
 /// drained in thread context.
-pub struct RawDeferList {
-    head: AtomicPtr<RawDefer>,
+pub struct RawDeferList<O> {
+    head: AtomicPtr<RawDefer<O>>,
 }
 
-impl RawDeferList {
+impl<O> RawDeferList<O> {
     /// An empty list.
-    pub const fn new() -> RawDeferList {
+    pub const fn new() -> RawDeferList<O> {
         RawDeferList { head: AtomicPtr::new(ptr::null_mut()) }
     }
 
@@ -227,7 +232,7 @@ impl RawDeferList {
     /// `node` points to writable memory of [`RawDefer::SIZE`] bytes, aligned
     /// for a pointer, that is on no list and stays valid until `run` has
     /// been called with it; `run` may be called on any thread.
-    pub unsafe fn push(&self, node: NonNull<RawDefer>, run: unsafe fn(NonNull<RawDefer>, &Sleepable)) {
+    pub unsafe fn push(&self, node: NonNull<RawDefer<O>>, run: RawRun<O>) {
         // SAFETY: the caller's contract; the node is ours until the drain.
         unsafe { ptr::write(node.as_ptr(), RawDefer { next: AtomicPtr::new(ptr::null_mut()), run: Some(run) }) };
         let mut head = self.head.load(Ordering::Relaxed);
@@ -246,11 +251,11 @@ impl RawDeferList {
         self.head.load(Ordering::Acquire).is_null()
     }
 
-    /// Runs every parked node, oldest first, and returns how many ran. A
-    /// `run` may park new nodes; they wait for the next drain. Thread
-    /// context.
-    pub fn drain(&self, ctx: &Sleepable) -> usize {
-        let mut rev: *mut RawDefer = ptr::null_mut();
+    /// Runs every parked node, oldest first, passing it `owner` (the one the
+    /// list belongs to), and returns how many ran. A `run` may park new
+    /// nodes; they wait for the next drain. Thread context.
+    pub fn drain(&self, owner: &O, ctx: &Sleepable) -> usize {
+        let mut rev: *mut RawDefer<O> = ptr::null_mut();
         let mut cur = self.head.swap(ptr::null_mut(), Ordering::Acquire);
         // Reverse into pushing order.
         while let Some(n) = NonNull::new(cur) {
@@ -267,7 +272,7 @@ impl RawDeferList {
             rev = next;
             if let Some(run) = run {
                 // SAFETY: the pusher's contract.
-                unsafe { run(n, ctx) };
+                unsafe { run(n, owner, ctx) };
             }
             ran += 1;
         }
@@ -275,7 +280,7 @@ impl RawDeferList {
     }
 }
 
-impl Default for RawDeferList {
+impl<O> Default for RawDeferList<O> {
     fn default() -> Self {
         Self::new()
     }
@@ -410,7 +415,7 @@ mod tests {
         order: &'static std::sync::Mutex<Vec<usize>>,
     }
 
-    unsafe fn raw_run(node: NonNull<RawDefer>, _ctx: &Sleepable) {
+    unsafe fn raw_run(node: NonNull<RawDefer<()>>, _owner: &(), _ctx: &Sleepable) {
         // SAFETY: the node is the first field of a boxed RawItem.
         let item = unsafe { std::boxed::Box::from_raw(node.as_ptr() as *mut RawItem) };
         item.order.lock().unwrap().push(item.id);
@@ -424,13 +429,14 @@ mod tests {
         let ran: &'static AtomicU32 = std::boxed::Box::leak(std::boxed::Box::new(AtomicU32::new(0)));
         let order: &'static std::sync::Mutex<Vec<usize>> =
             std::boxed::Box::leak(std::boxed::Box::new(std::sync::Mutex::new(Vec::new())));
-        let list: &'static RawDeferList = std::boxed::Box::leak(std::boxed::Box::new(RawDeferList::new()));
+        let list: &'static RawDeferList<()> = std::boxed::Box::leak(std::boxed::Box::new(RawDeferList::new()));
+        let owner = ();
         let threads: Vec<_> = (0..4)
             .map(|t| {
                 thread::spawn(move || {
                     for i in 0..250 {
                         let item = std::boxed::Box::new(RawItem { node: [0; 2], id: t * 1000 + i, ran, order });
-                        let p = NonNull::new(std::boxed::Box::into_raw(item) as *mut RawDefer).unwrap();
+                        let p = NonNull::new(std::boxed::Box::into_raw(item) as *mut RawDefer<()>).unwrap();
                         // SAFETY: a boxed item freed by raw_run.
                         unsafe { list.push(p, raw_run) };
                     }
@@ -439,13 +445,13 @@ mod tests {
             .collect();
         let mut drained = 0;
         while drained < 1000 {
-            drained += list.drain(&sleep());
+            drained += list.drain(&owner, &sleep());
             thread::yield_now();
         }
         for t in threads {
             t.join().unwrap();
         }
-        drained += list.drain(&sleep());
+        drained += list.drain(&owner, &sleep());
         assert_eq!(drained, 1000);
         assert_eq!(ran.load(Ordering::SeqCst), 1000);
         assert!(list.is_empty());
