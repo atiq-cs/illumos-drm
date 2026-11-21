@@ -11,9 +11,9 @@
 #   usr/src/uts/common/io/drm/drm_core/drm_core.mapfile                 the symbols misc/drm_core exports
 #   usr/src/tools/facade/facade_layout.c            C half of the layout check
 #   usr/src/tools/xtask/src/facade_table.rs               Rust half of the layout check
-#                                           (gen_facade.py for the last three)
+#                                           (gen_facade.sh for the last three)
 #
-# Needs: bindgen (cargo install bindgen-cli, with a libclang), python3,
+# Needs: bindgen (cargo install bindgen-cli, with a libclang),
 # rustfmt, and an illumos-gate checkout for the kernel headers:
 #
 #   ILLUMOS_GATE=~/illumos-gate usr/src/tools/facade/generate.sh
@@ -47,5 +47,5 @@ CFLAGS="--target=x86_64-pc-solaris2.11 -nostdinc -D_KERNEL \
     --raw-line "pub use crate::kernel::*;" \
     -- $CFLAGS
 
-python3 "$ROOT/usr/src/tools/facade/gen_facade.py" "$ROOT"
+sh "$ROOT/usr/src/tools/facade/gen_facade.sh" "$ROOT"
 rustfmt --edition 2024 --config-path "$ROOT/rustfmt.toml" "$OUT" "$ROOT/usr/src/tools/xtask/src/facade_table.rs"

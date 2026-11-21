@@ -1453,7 +1453,7 @@ core's stateful modules. The link of `misc/drm_core` reduces every symbol but
 `_init`, `_fini`, `_info`, the 98 facade functions and `drm_debug` to
 local scope (`ld -B reduce -M usr/src/uts/common/io/drm/drm_core/drm_core.mapfile`; 102 global
 symbols), and CI and the test scripts compare the module's global
-symbols with the mapfile. `usr/src/tools/facade/gen_facade.py` generates
+symbols with the mapfile. `usr/src/tools/facade/gen_facade.sh` generates
 `drm_core.mapfile` and the drivers' `usr/src/uts/common/drm/drm_facade.mapfile` from the
 headers, so neither can miss a function. Alternatives: exporting the
 core's Rust interface would export mangled names of one compiler build,
@@ -2752,11 +2752,19 @@ ILLUMOS_GATE=~/illumos-gate usr/src/tools/facade/generate.sh   # regenerate bind
 cargo xtask kernel-check --emit | ssh root@host 'mdb -k 2>&1' | cargo xtask kernel-check --verify -
 ```
 
+Tests, build steps and CI checks are shell or Rust; the Python generators
+that remain are run by maintainers only, and
+`usr/src/tools/build/check-no-python.sh` (in CI, and in `dmake check`
+in a git work tree) scans the build, check and CI files for a call of
+Python. See
+[docs/contributing.md](docs/contributing.md).
+
 ## Continuous integration
 
 `.forgejo/workflows/ci.yml` has two jobs. The hosted Rust job type-checks,
 lints, checks formatting, builds documentation, runs host tests and compares
-uAPI and facade layouts. The native illumos job requires system `dmake`,
+uAPI and facade layouts, and scans the build, check and CI files for a
+call of Python (docs/contributing.md). The native illumos job requires system `dmake`,
 `ctfconvert`, `pkgsend` and `pkglint`, prepares the system headers and gate
 `ddi.mapfile`, then runs `dmake setup`, `install`, `check`, `lint` and `package`.
 It builds both i915 variants and the C and Rust test modules, checks exports,
