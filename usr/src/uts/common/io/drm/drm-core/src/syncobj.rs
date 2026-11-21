@@ -600,4 +600,21 @@ mod tests {
         assert_eq!(a.stats.live(), [0; 8]);
         assert_eq!(KArc::strong_count(&b), 1);
     }
+
+    /// A fence of the sync object's own domain is still destroyed at once
+    /// by a reset (its ioctl publishes that domain), not parked.
+    #[test]
+    fn reset_destroys_a_fence_of_its_own_domain_at_once() {
+        let ctx = sleep();
+        let a = FenceDomain::new_test(&ctx);
+        let s = create(&a, false, &ctx).unwrap();
+        s.replace_fence(Some(fence(&a)), &ctx);
+        assert_eq!(a.stats.fences.load(Ordering::SeqCst), 1);
+        s.replace_fence(None, &ctx);
+        assert_eq!(a.stats.fences.load(Ordering::SeqCst), 0, "destroyed, not parked");
+        assert_eq!(a.stats.deferred.load(Ordering::SeqCst), 0);
+        drop(s);
+        a.drain(&ctx);
+        assert_eq!(a.stats.live(), [0; 8]);
+    }
 }
