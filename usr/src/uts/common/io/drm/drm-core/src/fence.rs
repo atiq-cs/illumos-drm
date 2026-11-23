@@ -51,7 +51,9 @@
 //!   [`FenceDomain::publish`]). [`Fence::put_for`] applies this for a caller
 //!   that acts for one domain; a fence dropping the fences it holds applies
 //!   it with its own domain, both when it is destroyed and when a signalled
-//!   chain point lets go of its links. Pushing onto the list needs no
+//!   chain point lets go of its links. A caller that publishes no domain
+//!   (reservation code) parks every last reference with
+//!   [`Fence::put_parked`]. Pushing onto the list needs no
 //!   memory and no lock (see [`crate::defer`]); scheduling the drain then
 //!   attempts a no-sleep allocation and dispatch, which every context may
 //!   do. If that fails, the fence waits on the list for that domain's next
@@ -877,6 +879,16 @@ impl Fence {
         } else {
             Fence::defer_put(self.into_arc());
         }
+    }
+
+    /// Drops the reference; if it was the last, the fence is parked on its
+    /// own domain, whose drain destroys it and publishes that domain. For
+    /// a caller that publishes no domain afterwards, so that no fence, of
+    /// any domain, is destroyed in place unpublished: reservation code
+    /// ([`crate::resv`]), whose callers are drivers. Any context; never
+    /// allocates, never blocks.
+    pub fn put_parked(self) {
+        Fence::defer_put(self.into_arc());
     }
 
     /// Drops the reference in thread context and reports whether it was
