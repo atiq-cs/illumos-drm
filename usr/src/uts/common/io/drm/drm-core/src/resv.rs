@@ -25,10 +25,20 @@
 //! signalled one and an older fence of the same context with a usage that
 //! is not more important, as Linux does, so the list stays as long as the
 //! number of timelines using the buffer.
+//!
+//! A reservation knows no fence domain and publishes none itself, while it
+//! may hold fences of any domain (the core module's, for a C driver's
+//! fences, or another device's), and it cannot rely on its callers to
+//! publish the domain of a fence it releases: the dma-buf sync ioctl
+//! publishes only its own device's domain, and a driver publishes the
+//! module's only in passing (a later `dma_fence_put`). So every reference
+//! it lets go of, a replaced fence, a refused one, a waiter's copy or a
+//! cleared one, is dropped with [`Fence::put_parked`]: a last reference
+//! is parked on the fence's own domain, whose drain destroys it and
+//! publishes, as the implicit drop of a GEM object's reservation does.
 
 use ddi::{Errno, Sleepable};
 
-use crate::defer::Ctx;
 use crate::fence::{Fence, FenceDomain};
 use crate::karc::KArc;
 use crate::ksync::{KMutex, Nanos};
@@ -70,10 +80,11 @@ impl Resv {
     /// Adds `fence` with `usage`; the caller holds the reservation's
     /// mutex (`guard`). A signalled fence, and a fence of the same context
     /// that `fence` supersedes (not later, usage not more important), are
-    /// replaced; the replaced references are dropped in thread context.
+    /// replaced; the replaced reference, and `fence` itself if it is
+    /// refused, are parked on their own domains ([`Fence::put_parked`]).
     pub fn add_fence(&self, guard: &WwGuard<'_, ()>, fence: Fence, usage: Usage, ctx: &Sleepable) -> Result<(), Errno> {
         if !self.lock.owns(guard) {
-            fence.put(Ctx::Sleep(ctx));
+            fence.put_parked();
             return Err(Errno::EINVAL);
         }
         self.add_locked(fence, usage, ctx)
@@ -85,7 +96,7 @@ impl Resv {
     /// holds the lock that way.
     pub fn add_fence_raw(&self, fence: Fence, usage: Usage, ctx: &Sleepable) -> Result<(), Errno> {
         if !self.lock.held_raw_by_current() {
-            fence.put(Ctx::Sleep(ctx));
+            fence.put_parked();
             return Err(Errno::EINVAL);
         }
         self.add_locked(fence, usage, ctx)
@@ -110,7 +121,7 @@ impl Resv {
         };
         drop(l);
         if let Some(o) = old {
-            o.put(Ctx::Sleep(ctx));
+            o.put_parked();
         }
         Ok(())
     }
@@ -160,7 +171,7 @@ impl Resv {
             }
         }
         for f in drain(fs) {
-            f.put(Ctx::Sleep(ctx));
+            f.put_parked();
         }
         r
     }
@@ -178,11 +189,12 @@ impl Resv {
         }
     }
 
-    /// Drops every fence, for an object being destroyed (thread context).
-    pub fn clear(&self, ctx: &Sleepable) {
+    /// Drops every fence, for a reservation being destroyed (thread
+    /// context); last references are parked on their own domains.
+    pub fn clear(&self, _ctx: &Sleepable) {
         let l = core::mem::take(&mut *self.fences.lock());
         for (f, _) in drain_pairs(l) {
-            f.put(Ctx::Sleep(ctx));
+            f.put_parked();
         }
     }
 
@@ -215,7 +227,9 @@ fn drain_pairs(mut v: KVec<(Fence, Usage)>) -> impl Iterator<Item = (Fence, Usag
 mod tests {
     extern crate std;
     use super::*;
+    use crate::defer::Ctx;
     use crate::wwmutex::{WwAcquireCtx, lock_all};
+    use core::sync::atomic::Ordering;
     use std::sync::Arc;
     use std::thread;
     use std::vec::Vec;
@@ -320,5 +334,133 @@ mod tests {
         drop(bufs);
         d.drain(&ctx);
         assert_eq!(d.stats.live(), [0; 8]);
+    }
+
+    fn deferred(d: &FenceDomain) -> u64 {
+        d.stats.deferred.load(Ordering::SeqCst)
+    }
+
+    /// Drains `d` and checks that nothing of it is left.
+    fn finish(d: KArc<FenceDomain>) {
+        d.drain(&sleep());
+        assert_eq!(d.stats.live(), [0; 8], "every fence is gone");
+        assert_eq!(d.published_live(), [0; 8], "and published as gone");
+        assert_eq!(KArc::strong_count(&d), 1);
+    }
+
+    /// Checks that `d` parked one fence since `d0` without destroying it,
+    /// so its published copy still equals its live counters, then that
+    /// its drain destroys the fence and publishes once more than `p0`.
+    fn parked_then_drained(d: &FenceDomain, p0: u64, d0: u64, live: u64) {
+        assert_eq!(d.published_live(), d.stats.live(), "the published copy is not stale");
+        assert_eq!(d.stats.live()[0], live, "parked, not destroyed in passing");
+        assert_eq!(deferred(d), d0 + 1, "one fence parked");
+        d.drain(&sleep());
+        assert_eq!(d.stats.live()[0], live - 1, "the drain destroyed it");
+        assert_eq!(d.published_live(), d.stats.live(), "and published");
+        assert_eq!(d.publishes(), p0 + 1);
+    }
+
+    /// A signalled fence of another domain whose last reference the
+    /// reservation holds is replaced by a fence of the reservation's
+    /// user: it is parked on its own domain, whose drain destroys and
+    /// publishes it, rather than destroyed with that domain unpublished.
+    #[test]
+    fn a_replaced_fence_of_another_domain_is_parked() {
+        let ctx = sleep();
+        let a = FenceDomain::new_test(&ctx);
+        let b = FenceDomain::new_test(&ctx);
+        let r = Resv::new();
+        let fb = Fence::new(&b, b.alloc_contexts(1), 1, &ctx).unwrap();
+        fb.signal(Ctx::Sleep(&ctx));
+        let fa = Fence::new(&a, a.alloc_contexts(1), 1, &ctx).unwrap();
+        {
+            let g = r.lock().lock_plain(&ctx);
+            // The reservation takes the only reference to fb.
+            r.add_fence(&g, fb, Usage::Write, &ctx).unwrap();
+            b.publish();
+            let (p0, d0) = (b.publishes(), deferred(&b));
+            r.add_fence(&g, fa.clone(), Usage::Write, &ctx).unwrap();
+            assert_eq!(r.len(), 1, "fb was replaced");
+            parked_then_drained(&b, p0, d0, 1);
+        }
+        fa.signal(Ctx::Sleep(&ctx));
+        fa.put(Ctx::Sleep(&ctx));
+        r.clear(&ctx);
+        finish(a);
+        finish(b);
+    }
+
+    /// The same for a fence of the reservation user's own domain: the
+    /// reservation publishes no domain, so it parks that fence too.
+    #[test]
+    fn a_replaced_fence_of_the_own_domain_is_parked() {
+        let ctx = sleep();
+        let a = FenceDomain::new_test(&ctx);
+        let r = Resv::new();
+        let context = a.alloc_contexts(1);
+        let f1 = Fence::new(&a, context, 1, &ctx).unwrap();
+        f1.signal(Ctx::Sleep(&ctx));
+        let f2 = Fence::new(&a, context, 2, &ctx).unwrap();
+        {
+            let g = r.lock().lock_plain(&ctx);
+            r.add_fence(&g, f1, Usage::Write, &ctx).unwrap();
+            a.publish();
+            let (p0, d0) = (a.publishes(), deferred(&a));
+            r.add_fence(&g, f2.clone(), Usage::Write, &ctx).unwrap();
+            assert_eq!(r.len(), 1, "f1 was replaced");
+            // f1 parked, f2 held by the reservation and by us.
+            parked_then_drained(&a, p0, d0, 2);
+        }
+        f2.signal(Ctx::Sleep(&ctx));
+        f2.put(Ctx::Sleep(&ctx));
+        r.clear(&ctx);
+        finish(a);
+    }
+
+    /// A fence the reservation refuses (another object's guard, or no lock
+    /// held for `add_fence_raw`) and whose only reference it was given is
+    /// parked on its domain.
+    #[test]
+    fn a_refused_fence_is_parked() {
+        let ctx = sleep();
+        let b = FenceDomain::new_test(&ctx);
+        let r = Resv::new();
+        let other = Resv::new();
+        let f1 = Fence::new(&b, b.alloc_contexts(1), 1, &ctx).unwrap();
+        b.publish();
+        let (p0, d0) = (b.publishes(), deferred(&b));
+        {
+            let og = other.lock().lock_plain(&ctx);
+            assert_eq!(r.add_fence(&og, f1, Usage::Read, &ctx), Err(Errno::EINVAL));
+        }
+        parked_then_drained(&b, p0, d0, 1);
+        let f2 = Fence::new(&b, b.alloc_contexts(1), 1, &ctx).unwrap();
+        b.publish();
+        let (p0, d0) = (b.publishes(), deferred(&b));
+        assert_eq!(r.add_fence_raw(f2, Usage::Read, &ctx), Err(Errno::EINVAL), "not locked");
+        parked_then_drained(&b, p0, d0, 1);
+        assert!(r.is_empty());
+        finish(b);
+    }
+
+    /// `clear` parks a fence of another domain whose last reference the
+    /// reservation held.
+    #[test]
+    fn clear_parks_a_fence_of_another_domain() {
+        let ctx = sleep();
+        let b = FenceDomain::new_test(&ctx);
+        let r = Resv::new();
+        let fb = Fence::new(&b, b.alloc_contexts(1), 1, &ctx).unwrap();
+        {
+            let g = r.lock().lock_plain(&ctx);
+            r.add_fence(&g, fb, Usage::Read, &ctx).unwrap();
+        }
+        b.publish();
+        let (p0, d0) = (b.publishes(), deferred(&b));
+        r.clear(&ctx);
+        assert!(r.is_empty());
+        parked_then_drained(&b, p0, d0, 1);
+        finish(b);
     }
 }

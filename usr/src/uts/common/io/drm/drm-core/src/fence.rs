@@ -51,11 +51,15 @@
 //!   [`FenceDomain::publish`]). [`Fence::put_for`] applies this for a caller
 //!   that acts for one domain; a fence dropping the fences it holds applies
 //!   it with its own domain, both when it is destroyed and when a signalled
-//!   chain point lets go of its links. Pushing onto the list needs no
+//!   chain point lets go of its links. A caller that cannot rely on anyone
+//!   publishing the fence's domain (reservation code) parks every last
+//!   reference with [`Fence::put_parked`]. Pushing onto the list needs no
 //!   memory and no lock (see [`crate::defer`]); scheduling the drain then
-//!   attempts a no-sleep allocation and dispatch, which every context may
-//!   do. If that fails, the fence waits on the list for that domain's next
-//!   push, barrier, quiesce or (for a device) thread-context entry point.
+//!   attempts a no-sleep allocation and dispatch, which low-level interrupt
+//!   handlers, soft interrupts and callouts may do but high-level interrupt
+//!   handlers may not. If that fails, the fence waits on the list for that
+//!   domain's next push, barrier, quiesce or (for a device) thread-context
+//!   entry point.
 //!
 //! # Callbacks
 //!
@@ -868,15 +872,34 @@ impl Fence {
     /// the caller publishes afterwards (a device's entry point, a fence
     /// letting go of the fences it holds): [`Fence::put`] for a fence of
     /// `on`; for a fence of another domain the last reference is parked on
-    /// that domain, whose drain destroys the fence and publishes it. Any
-    /// context; never allocates, never blocks for a fence of another
-    /// domain.
+    /// that domain, whose drain destroys the fence and publishes it. The
+    /// contexts are those of [`Fence::put`] and, for the parking, those of
+    /// [`Fence::put_parked`]: never sleeps for memory, but dispatches the
+    /// drain under the task queue's lock (not from high-level interrupt
+    /// handlers).
     pub fn put_for(self, on: &FenceDomain, ctx: Ctx<'_>) {
         if ptr::eq(&**self.domain(), on) {
             self.put(ctx);
         } else {
             Fence::defer_put(self.into_arc());
         }
+    }
+
+    /// Drops the reference; if it was the last, the fence is parked on its
+    /// own domain, whose drain destroys it and publishes that domain. For
+    /// a caller that cannot rely on anyone publishing the fence's domain
+    /// afterwards, so that no fence is destroyed in place unpublished:
+    /// reservation code ([`crate::resv`]). Never sleeps for memory. Parking
+    /// needs no memory and no lock; scheduling the drain then attempts a
+    /// no-sleep allocation and dispatch (see [`crate::defer`]), and the
+    /// dispatch takes the task queue's internal lock, so thread context,
+    /// callouts, soft interrupts and low-level interrupt handlers may call
+    /// this but high-level interrupt handlers may not (they pass their
+    /// references to a soft interrupt instead). If the dispatch fails, the
+    /// fence waits on the list for its domain's next push, barrier,
+    /// quiesce or (for a device) thread-context entry point.
+    pub fn put_parked(self) {
+        Fence::defer_put(self.into_arc());
     }
 
     /// Drops the reference in thread context and reports whether it was

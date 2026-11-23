@@ -9,7 +9,6 @@
 use alloc::boxed::Box;
 
 use ddi::Errno;
-use drm_core::defer::Ctx;
 use drm_core::resv::{Resv, Usage};
 use drm_core::wwmutex::RESERVATION_CLASS;
 use drm_facade_sys as f;
@@ -138,7 +137,9 @@ pub unsafe extern "C" fn dma_resv_add_fence(obj: *mut f::dma_resv, fence: *mut f
         };
         let _ = fc.wait(false, None, &ctx);
     }
-    fc.put(Ctx::Sleep(&ctx));
+    // No domain is published here: a last reference (a fence made for a
+    // structure without core state) is parked on its own (resv.rs).
+    fc.put_parked();
 }
 
 #[unsafe(no_mangle)]
@@ -381,8 +382,11 @@ pub unsafe extern "C" fn drm_illumos_resv_fences(
     }
     let n = list.len() as u32;
     let mut list = list;
+    // As in the core's reservation code: parked, since the fences may be
+    // of any domain and at most the module's is published here (by `proxy`,
+    // before these puts).
     while let Some((fence, _)) = list.len().checked_sub(1).and_then(|i| list.swap_remove(i)) {
-        fence.put(Ctx::Sleep(&ctx));
+        fence.put_parked();
     }
     if err != 0 {
         for i in 0..stored {
