@@ -40,7 +40,6 @@ drm-facade-sys = { path = "usr/src/uts/common/io/drm/drm-facade-sys" }
 # unstable-gate-cda5b9a49f-virtio, checked at illumos 7e802e88a3), the
 # CharTable glue, the cb_ops: form of module!, Driver::load and
 # module_loaded.
-ddi-sys = { git = "https://code.aopc.cloud/illumos/illumos-ddi.git", rev = "e82e75d406275cb4a0bf5c23e294d87c37a9a96c" }
 ddi = { git = "https://code.aopc.cloud/illumos/illumos-ddi.git", rev = "e82e75d406275cb4a0bf5c23e294d87c37a9a96c", default-features = false }
 serde_json = "1"
 
