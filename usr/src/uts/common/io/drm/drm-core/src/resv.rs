@@ -26,14 +26,16 @@
 //! is not more important, as Linux does, so the list stays as long as the
 //! number of timelines using the buffer.
 //!
-//! A reservation knows no fence domain, and its callers (drivers through
-//! the facade, the dma-buf sync ioctl) publish none after a release, while
-//! it may hold fences of any domain (the core module's, for a C driver's
-//! fences, or another device's). So every reference it lets go of, a
-//! replaced fence, a refused one, a waiter's copy or a cleared one, is
-//! dropped with [`Fence::put_parked`]: a last reference is parked on the
-//! fence's own domain, whose drain destroys it and publishes, as the
-//! implicit drop of a GEM object's reservation does.
+//! A reservation knows no fence domain and publishes none itself, while it
+//! may hold fences of any domain (the core module's, for a C driver's
+//! fences, or another device's), and it cannot rely on its callers to
+//! publish the domain of a fence it releases: the dma-buf sync ioctl
+//! publishes only its own device's domain, and a driver publishes the
+//! module's only in passing (a later `dma_fence_put`). So every reference
+//! it lets go of, a replaced fence, a refused one, a waiter's copy or a
+//! cleared one, is dropped with [`Fence::put_parked`]: a last reference
+//! is parked on the fence's own domain, whose drain destroys it and
+//! publishes, as the implicit drop of a GEM object's reservation does.
 
 use ddi::{Errno, Sleepable};
 

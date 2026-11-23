@@ -382,8 +382,9 @@ pub unsafe extern "C" fn drm_illumos_resv_fences(
     }
     let n = list.len() as u32;
     let mut list = list;
-    // As in the core's reservation code: parked, since nothing here
-    // publishes the fences' domains.
+    // As in the core's reservation code: parked, since the fences may be
+    // of any domain and at most the module's is published here (by `proxy`,
+    // before these puts).
     while let Some((fence, _)) = list.len().checked_sub(1).and_then(|i| list.swap_remove(i)) {
         fence.put_parked();
     }
