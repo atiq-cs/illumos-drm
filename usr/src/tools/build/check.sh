@@ -32,7 +32,7 @@ needed() {
 needed "$b/drm_core/obj64/drm_core" fs/specfs
 needed "$b/virtio_gpu/obj64/virtio_gpu" misc/virtio fs/specfs misc/drm_core
 needed "$b/virtio_gpu/obj64/rdrmnull" fs/specfs misc/drm_core
-needed "$b/linuxkpi/obj64/linuxkpi" misc/drm_core
+needed "$b/linuxkpi/obj64/linuxkpi" misc/drm_core misc/acpica misc/gfx_private
 needed "$b/linuxkpi/obj64/linuxkpi_selftest" misc/linuxkpi misc/drm_core
 needed "$b/drm_helpers/obj64/drm_helpers" misc/linuxkpi
 needed "$b/drm_helpers/obj64/drm_helpers_test" misc/drm_helpers misc/linuxkpi
