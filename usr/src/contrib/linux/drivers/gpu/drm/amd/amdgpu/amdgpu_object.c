@@ -760,7 +760,8 @@ int amdgpu_bo_create(struct amdgpu_device *adev,
 	 * object is not the core's: free it as it is.
 	 */
 	bo->tbo.base.funcs = &amdgpu_gem_object_funcs;
-	r = drm_gem_private_object_init(adev_to_drm(adev), &bo->tbo.base, size);
+	r = drm_illumos_gem_private_object_init_retained_resv(adev_to_drm(adev),
+					&bo->tbo.base, size);
 	if (unlikely(r != 0)) {
 		kvfree(bo);
 		return r;
