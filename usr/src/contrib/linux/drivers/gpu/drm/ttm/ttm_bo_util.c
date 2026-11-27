@@ -261,6 +261,8 @@ static int ttm_buffer_object_transfer(struct ttm_buffer_object *bo,
 	ret = dma_resv_reserve_fences(&fbo->base.base._resv, TTM_NUM_MOVE_FENCES);
 	if (ret) {
 		dma_resv_unlock(&fbo->base.base._resv);
+		dma_resv_fini(&fbo->base.base._resv);
+		atomic_dec(&ttm_glob.bo_count);
 		kfree(fbo);
 		return ret;
 	}
