@@ -312,14 +312,8 @@ impl GemObject for FObj {
         }
         // The core has released everything that refers to the object; the
         // C structure goes now. Its tail no longer names a live object.
-        // The driver's free still uses the reservation (Linux: TTM's
-        // release and delayed delete; drm_gem_object_release() from the
-        // driver's destroy finalises it), which lives in the core's object:
-        // it gets a reservation of its own first (ffi::resv).
-        // SAFETY: the C structure is live until this call; the core's
-        // object (and its reservation) until release returns.
+        // SAFETY: the C structure is live until the free callback.
         unsafe {
-            crate::ffi::resv::detach_gem_resv(ptr::addr_of_mut!((*self.base())._resv), _ctx);
             (*self.base()).__core[0] = 0;
             (*self.base()).__core[1] = 0;
         }
@@ -356,12 +350,8 @@ pub(crate) struct ImportBox {
 
 unsafe extern "C" fn import_free(obj: *mut f::drm_gem_object) {
     // SAFETY: obj is the first field of an ImportBox made by
-    // import_object, freed once; its reservation as a driver's free would
-    // (drm_gem_object_release()).
-    unsafe {
-        crate::ffi::resv::dma_resv_fini(ptr::addr_of_mut!((*obj)._resv));
-        drop(Box::from_raw(obj as *mut ImportBox));
-    }
+    // import_object, freed once.
+    drop(unsafe { Box::from_raw(obj as *mut ImportBox) });
 }
 
 static IMPORT_FUNCS: f::drm_gem_object_funcs = f::drm_gem_object_funcs {
