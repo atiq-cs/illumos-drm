@@ -235,9 +235,8 @@ impl Resv {
                 }
             }
         }
-        for f in drain(old) {
-            f.put(Ctx::Sleep(ctx));
-        }
+        // A final reference parks on its fence domain for publication.
+        drain(old).for_each(drop);
         Ok(())
     }
 }
@@ -270,6 +269,32 @@ mod tests {
     fn sleep() -> Sleepable {
         // SAFETY: host test threads may block.
         unsafe { Sleepable::assume() }
+    }
+
+    #[test]
+    fn retained_reservation_keeps_its_lock_and_fences_until_final_put() {
+        let ctx = sleep();
+        let domain = FenceDomain::new_test(&ctx);
+        let core_ref = KArc::new(Resv::new(), &ctx).unwrap();
+        let driver_ref = KArc::into_raw(KArc::clone(&core_ref));
+        let fence = Fence::new(&domain, domain.alloc_contexts(1), 1, &ctx).unwrap();
+        let guard = core_ref.lock().lock_plain(&ctx);
+        core_ref.add_fence(&guard, fence.clone(), Usage::Write, &ctx).unwrap();
+        // SAFETY: the transferred driver reference remains live.
+        let reservation = unsafe { driver_ref.as_ref() };
+        assert!(!reservation.lock().try_lock_raw());
+        drop(guard);
+        drop(core_ref);
+        assert!(reservation.lock().try_lock_raw());
+        reservation.lock().unlock_raw().unwrap();
+        assert!(!reservation.test_signaled(Usage::Write));
+        fence.signal(Ctx::Sleep(&ctx));
+        assert!(reservation.test_signaled(Usage::Write));
+        drop(fence);
+        // SAFETY: consume the one reference transferred above.
+        drop(unsafe { KArc::from_raw(driver_ref) });
+        domain.drain(&ctx);
+        assert_eq!(domain.stats.live(), [0; 8]);
     }
 
     #[test]
