@@ -19,6 +19,7 @@
 //! ([`ImportBox`]), so that a driver can look them up like its own.
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use core::ffi::{c_int, c_void};
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -401,7 +402,7 @@ pub(crate) fn import_object(core: &DevCore, exporter: &GemRef<FObj>, ctx: &Sleep
     let r = drm_core::gem::GemCore::create(gem, fobj, ctx)?;
     // SAFETY: the box is live; fill the public fields.
     unsafe {
-        init_public(base.as_ptr(), core, &r);
+        init_public(base.as_ptr(), core, &r, false);
         (*b).attach.dev = core.dip.as_raw() as *mut f::dev_info_t;
         (*b).obj.import_attach = ptr::addr_of_mut!((*b).attach);
         (*b).obj.funcs = &IMPORT_FUNCS;
@@ -415,7 +416,7 @@ pub(crate) fn import_object(core: &DevCore, exporter: &GemRef<FObj>, ctx: &Sleep
 /// # Safety
 /// `obj` points to the object's C structure, which no other thread uses
 /// yet.
-pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r: &GemRef<FObj>) {
+pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r: &GemRef<FObj>, retain_resv: bool) {
     // SAFETY: the caller's contract.
     unsafe {
         (*obj).dev = core.ddev();
@@ -425,12 +426,17 @@ pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r:
         // driver's storage held before (recycled, not zeroed): the
         // layer's unlock would follow a stale record.
         (*obj)._resv.lock.ctx = ptr::null_mut();
-        (*obj)._resv.__core[0] = r.resv() as *const _ as u64;
+        let (reservation, tag) = if retain_resv {
+            (Arc::into_raw(r.share_resv()), crate::MAGIC_RESV_SHARED)
+        } else {
+            (r.resv() as *const _, crate::MAGIC_RESV_GEM)
+        };
+        (*obj)._resv.__core[0] = reservation as u64;
         // Bound to the structure's address (as `__core` with MAGIC_GEM): a
         // byte copy of the object (TTM's ghost objects) does not carry a
         // valid pair, so its dma_resv_init() gives it a reservation of its
         // own instead of sharing this one.
-        (*obj)._resv.__core[1] = (*obj)._resv.__core[0] ^ crate::MAGIC_RESV_GEM ^ (ptr::addr_of!((*obj)._resv) as u64);
+        (*obj)._resv.__core[1] = (*obj)._resv.__core[0] ^ tag ^ (ptr::addr_of!((*obj)._resv) as u64);
         let l = ptr::addr_of_mut!((*obj).gpuva.list);
         (*l).next = l;
         (*l).prev = l;

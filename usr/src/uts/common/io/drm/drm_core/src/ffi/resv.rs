@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! `dma_resv.h`: the reservation object of a GEM object. The structure's
-//! tail points at the core's `Resv` inside the object, which lives as long
-//! as the object; callers hold a reference to the object.
+//! tail points at the reservation. Callers hold a live GEM or driver reference.
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 
 use ddi::Errno;
 use drm_core::resv::{Resv, Usage};
@@ -36,7 +36,7 @@ unsafe fn resv<'a>(obj: *const f::dma_resv) -> Option<&'a Resv> {
     // SAFETY: the caller holds the reservation storage.
     let (p, check) = unsafe { ((*obj).__core[0], (*obj).__core[1]) };
     let tag = check ^ p ^ (obj as u64);
-    if p == 0 || !matches!(tag, crate::MAGIC_RESV | crate::MAGIC_RESV_GEM) {
+    if p == 0 || !matches!(tag, crate::MAGIC_RESV | crate::MAGIC_RESV_GEM | crate::MAGIC_RESV_SHARED) {
         return None;
     }
     // SAFETY: a consistent tuple, and the caller keeps the reservation
@@ -201,7 +201,7 @@ pub unsafe extern "C" fn dma_resv_init(obj: *mut f::dma_resv) {
     // The pair includes the structure's address: a byte copy of another
     // reservation (TTM's ghost objects copy a whole BO) is a fresh one.
     let a = obj as u64;
-    if c0 != 0 && (c1 == c0 ^ crate::MAGIC_RESV ^ a || c1 == c0 ^ crate::MAGIC_RESV_GEM ^ a) {
+    if c0 != 0 && matches!(c1 ^ c0 ^ a, crate::MAGIC_RESV | crate::MAGIC_RESV_GEM | crate::MAGIC_RESV_SHARED) {
         // SAFETY: a constant format without arguments.
         unsafe {
             ddi::sys::cmn_err(
@@ -228,8 +228,8 @@ pub unsafe extern "C" fn dma_resv_init(obj: *mut f::dma_resv) {
 }
 
 /// Releases what `dma_resv_init` set up: the fences and the reservation.
-/// A GEM object's reservation is the core's and stays (nothing happens);
-/// a reservation still locked is not released (a warning).
+/// A borrowed GEM reservation stays. A retained GEM reservation loses the
+/// driver reference. A still-locked reservation is kept with a warning.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
     if obj.is_null() {
@@ -237,10 +237,11 @@ pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
     }
     // SAFETY: the caller's structure.
     let (p, check) = unsafe { ((*obj).__core[0], (*obj).__core[1]) };
-    if p == 0 || p ^ crate::MAGIC_RESV ^ (obj as u64) != check {
+    let tag = p ^ check ^ (obj as u64);
+    if p == 0 || !matches!(tag, crate::MAGIC_RESV | crate::MAGIC_RESV_SHARED) {
         return;
     }
-    // SAFETY: allocated by dma_resv_init.
+    // SAFETY: the tag identifies a live retained reference or standalone allocation.
     let r = unsafe { &*(p as *const Resv) };
     if r.lock().is_locked() {
         // SAFETY: a constant format without arguments.
@@ -250,13 +251,19 @@ pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
         return;
     }
     // SAFETY: documented for thread context.
-    let ctx = unsafe { super::sleepable() };
-    r.clear(&ctx);
+    if tag == crate::MAGIC_RESV {
+        let ctx = unsafe { super::sleepable() };
+        r.clear(&ctx);
+    }
     // SAFETY: as above; the mark goes first.
     unsafe {
         (*obj).__core[0] = 0;
         (*obj).__core[1] = 0;
-        drop(Box::from_raw(p as *mut Resv));
+        if tag == crate::MAGIC_RESV_SHARED {
+            drop(Arc::from_raw(p as *const Resv));
+        } else {
+            drop(Box::from_raw(p as *mut Resv));
+        }
     }
 }
 
@@ -284,6 +291,19 @@ pub unsafe extern "C" fn drm_illumos_resv_replace_fences(
     match ret {
         Ok(()) => 0,
         Err(e) => neg(e),
+    }
+}
+
+/// Releases only the reference acquired by the opt-in GEM initializer.
+///
+/// # Safety
+/// The object is being destroyed and no other users can reach this reservation.
+pub(super) unsafe fn release_gem_resv(obj: *mut f::dma_resv) {
+    // SAFETY: the caller owns the embedded reservation.
+    let (p, check) = unsafe { ((*obj).__core[0], (*obj).__core[1]) };
+    if p != 0 && check ^ p ^ (obj as u64) == crate::MAGIC_RESV_SHARED {
+        // SAFETY: this is the final owner of the public reservation.
+        unsafe { dma_resv_fini(obj) };
     }
 }
 

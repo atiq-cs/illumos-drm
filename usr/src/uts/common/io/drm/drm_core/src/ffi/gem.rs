@@ -21,7 +21,13 @@ use crate::fobj::{FObj, gem_ref, init_public};
 ///
 /// # Safety
 /// `dev` and `obj` are the caller's live structures; `obj` is not in use.
-unsafe fn init(dev: *mut f::drm_device, obj: *mut f::drm_gem_object, size: usize, with_memory: bool) -> i32 {
+unsafe fn init(
+    dev: *mut f::drm_device,
+    obj: *mut f::drm_gem_object,
+    size: usize,
+    with_memory: bool,
+    retain_resv: bool,
+) -> i32 {
     // SAFETY: documented for thread context (ioctl handlers).
     let ctx = unsafe { super::sleepable() };
     // SAFETY: the caller's device.
@@ -59,7 +65,7 @@ unsafe fn init(dev: *mut f::drm_device, obj: *mut f::drm_gem_object, size: usize
     match r {
         Ok(r) => {
             // SAFETY: the object is not in use yet.
-            unsafe { init_public(obj, core, &r) };
+            unsafe { init_public(obj, core, &r, retain_resv) };
             r.object().arm();
             // The caller's reference: the count stays, the GemRef goes.
             let _ = r.into_raw();
@@ -72,7 +78,7 @@ unsafe fn init(dev: *mut f::drm_device, obj: *mut f::drm_gem_object, size: usize
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn drm_gem_object_init(dev: *mut f::drm_device, obj: *mut f::drm_gem_object, size: usize) -> i32 {
     // SAFETY: the caller's structures.
-    unsafe { init(dev, obj, size, true) }
+    unsafe { init(dev, obj, size, true, false) }
 }
 
 #[unsafe(no_mangle)]
@@ -82,11 +88,27 @@ pub unsafe extern "C" fn drm_gem_private_object_init(
     size: usize,
 ) -> i32 {
     // SAFETY: the caller's structures.
-    unsafe { init(dev, obj, size, false) }
+    unsafe { init(dev, obj, size, false, false) }
+}
+
+/// Initializes a private object whose driver retains the reservation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drm_illumos_gem_private_object_init_retained_resv(
+    dev: *mut f::drm_device,
+    obj: *mut f::drm_gem_object,
+    size: usize,
+) -> i32 {
+    // SAFETY: the caller's structures and retained-reservation contract.
+    unsafe { init(dev, obj, size, false, true) }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn drm_gem_object_release(_obj: *mut f::drm_gem_object) {}
+pub unsafe extern "C" fn drm_gem_object_release(obj: *mut f::drm_gem_object) {
+    if !obj.is_null() {
+        // SAFETY: final driver destruction; borrowed reservations are ignored.
+        unsafe { super::resv::release_gem_resv(core::ptr::addr_of_mut!((*obj)._resv)) };
+    }
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn drm_gem_object_get(obj: *mut f::drm_gem_object) {
