@@ -19,7 +19,6 @@
 //! ([`ImportBox`]), so that a driver can look them up like its own.
 
 use alloc::boxed::Box;
-use alloc::sync::Arc;
 use core::ffi::{c_int, c_void};
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -27,6 +26,7 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use ddi::sys;
 use ddi::{Errno, Sleepable};
 use drm_core::gem::{Fault, GemObject, GemRef, Mapping, SysMem, UmemCookie};
+use drm_core::karc::KArc;
 use drm_core::ksync::KMutex;
 use drm_core::kvec::KVec;
 use drm_core::minor::CloneId;
@@ -402,7 +402,7 @@ pub(crate) fn import_object(core: &DevCore, exporter: &GemRef<FObj>, ctx: &Sleep
     let r = drm_core::gem::GemCore::create(gem, fobj, ctx)?;
     // SAFETY: the box is live; fill the public fields.
     unsafe {
-        init_public(base.as_ptr(), core, &r, false);
+        init_public(base.as_ptr(), core, &r);
         (*b).attach.dev = core.dip.as_raw() as *mut f::dev_info_t;
         (*b).obj.import_attach = ptr::addr_of_mut!((*b).attach);
         (*b).obj.funcs = &IMPORT_FUNCS;
@@ -416,14 +416,14 @@ pub(crate) fn import_object(core: &DevCore, exporter: &GemRef<FObj>, ctx: &Sleep
 /// # Safety
 /// `obj` points to the object's C structure, which no other thread uses
 /// yet.
-pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r: &GemRef<FObj>, retain_resv: bool) {
+pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r: &GemRef<FObj>) {
     // SAFETY: the caller's contract.
     unsafe {
         (*obj).dev = core.ddev();
         (*obj).size = r.object().size();
         (*obj).resv = ptr::addr_of_mut!((*obj)._resv);
-        let (reservation, tag) = if retain_resv {
-            (Arc::into_raw(r.share_resv()), crate::MAGIC_RESV_SHARED)
+        let (reservation, tag) = if let Some(resv) = r.share_resv() {
+            (KArc::into_raw(resv).as_ptr() as *const _, crate::MAGIC_RESV_SHARED)
         } else {
             (r.resv() as *const _, crate::MAGIC_RESV_GEM)
         };

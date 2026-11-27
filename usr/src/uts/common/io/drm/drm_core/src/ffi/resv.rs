@@ -6,10 +6,11 @@
 //! tail points at the reservation. Callers hold a live GEM or driver reference.
 
 use alloc::boxed::Box;
-use alloc::sync::Arc;
+use core::ptr::NonNull;
 
 use ddi::Errno;
 use drm_core::defer::Ctx;
+use drm_core::karc::KArc;
 use drm_core::resv::{Resv, Usage};
 use drm_core::wwmutex::RESERVATION_CLASS;
 use drm_facade_sys as f;
@@ -247,7 +248,7 @@ pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
         (*obj).__core[0] = 0;
         (*obj).__core[1] = 0;
         if tag == crate::MAGIC_RESV_SHARED {
-            drop(Arc::from_raw(p as *const Resv));
+            drop(KArc::from_raw(NonNull::new_unchecked(p as *mut Resv)));
         } else {
             drop(Box::from_raw(p as *mut Resv));
         }

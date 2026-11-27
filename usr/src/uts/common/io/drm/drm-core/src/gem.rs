@@ -81,7 +81,6 @@
 //! to one object type; the table also records the type and refuses a
 //! mismatch.
 
-use alloc::sync::Arc;
 use core::ffi::{CStr, c_int, c_void};
 use core::fmt;
 use core::iter::FusedIterator;
@@ -899,13 +898,18 @@ struct MapList<O: GemObject>(KVec<NonNull<MapPriv<O>>>);
 // dereferenced with the list's mutex held or by the callbacks that own them.
 unsafe impl<O: GemObject> Send for MapList<O> {}
 
+enum GemReservation {
+    Embedded(Resv),
+    Retained(KArc<Resv>),
+}
+
 /// A GEM object: the core's part, the driver's part and the mapping list.
 pub struct GemInner<O: GemObject> {
     common: ObjCommon,
     core: KArc<GemCore<O>>,
     maps: Mutex<MapList<O>>,
     /// The fences of the work using the object.
-    resv: Arc<Resv>,
+    resv: GemReservation,
     /// The anonymous-file number of the object's dma-buf, 0 for none; set
     /// and cleared with the device's dma-buf table locked
     /// ([`crate::anon_fd`]).
@@ -992,12 +996,18 @@ impl<O: GemObject> GemRef<O> {
 
     /// Returns the object's reservation: the fences of the work using it.
     pub fn resv(&self) -> &Resv {
-        &self.inner().resv
+        match &self.inner().resv {
+            GemReservation::Embedded(resv) => resv,
+            GemReservation::Retained(resv) => resv,
+        }
     }
 
-    /// Holds the same reservation beyond the last GEM reference.
-    pub fn share_resv(&self) -> Arc<Resv> {
-        Arc::clone(&self.inner().resv)
+    /// Holds the same reservation beyond the last GEM reference, when enabled.
+    pub fn share_resv(&self) -> Option<KArc<Resv>> {
+        match &self.inner().resv {
+            GemReservation::Embedded(_) => None,
+            GemReservation::Retained(resv) => Some(KArc::clone(resv)),
+        }
     }
 
     /// The object's dma-buf number, 0 for none ([`crate::anon_fd`]).
@@ -1636,6 +1646,13 @@ impl<O: GemObject> GemCore<O> {
         Self::create_reserved(this, obj, r, ctx)
     }
 
+    /// Creates a GEM object with a separately reference-counted reservation.
+    pub fn create_with_retained_resv(this: &KArc<GemCore<O>>, obj: O, ctx: &Sleepable) -> Result<GemRef<O>, Errno> {
+        let charge = this.reserve(obj.memory_bytes(), ctx)?;
+        let resv = GemReservation::Retained(KArc::new(Resv::new(), ctx)?);
+        Self::create_reserved_with_resv(this, obj, charge, resv, ctx)
+    }
+
     /// Makes `obj` a GEM object of this device and returns the first
     /// reference, taking over `reservation` as the object's charge. `EINVAL`
     /// if the object's size is zero or not a multiple of the page size, or
@@ -1644,6 +1661,16 @@ impl<O: GemObject> GemCore<O> {
         this: &KArc<GemCore<O>>,
         obj: O,
         reservation: Reservation<'_, O>,
+        ctx: &Sleepable,
+    ) -> Result<GemRef<O>, Errno> {
+        Self::create_reserved_with_resv(this, obj, reservation, GemReservation::Embedded(Resv::new()), ctx)
+    }
+
+    fn create_reserved_with_resv(
+        this: &KArc<GemCore<O>>,
+        obj: O,
+        reservation: Reservation<'_, O>,
+        resv: GemReservation,
         ctx: &Sleepable,
     ) -> Result<GemRef<O>, Errno> {
         this.housekeeping(ctx);
@@ -1662,7 +1689,7 @@ impl<O: GemObject> GemCore<O> {
             common: ObjCommon::new(size),
             core: KArc::clone(this),
             maps: Mutex::new(MapList(KVec::new())),
-            resv: Arc::new(Resv::new()),
+            resv,
             dmabuf: AtomicU32::new(0),
             obj,
         };

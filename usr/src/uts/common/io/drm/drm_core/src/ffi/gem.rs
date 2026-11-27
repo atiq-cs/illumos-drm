@@ -59,13 +59,14 @@ unsafe fn init(
         let fobj = FObj::new(obj_nn, NonNull::from(core), funcs, size, mem, None, &ctx)?;
         match reservation {
             Some(res) => GemCore::create_reserved(&gem, fobj, res, &ctx),
+            None if retain_resv => GemCore::create_with_retained_resv(&gem, fobj, &ctx),
             None => GemCore::create(&gem, fobj, &ctx),
         }
     })();
     match r {
         Ok(r) => {
             // SAFETY: the object is not in use yet.
-            unsafe { init_public(obj, core, &r, retain_resv) };
+            unsafe { init_public(obj, core, &r) };
             r.object().arm();
             // The caller's reference: the count stays, the GemRef goes.
             let _ = r.into_raw();
