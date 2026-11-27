@@ -190,9 +190,15 @@ extern int drm_gem_private_object_init(struct drm_device *dev,
     struct drm_gem_object *obj, size_t size);
 
 /*
- * Linux drivers call this from their free callback. The core has released
- * its state before calling free, so it does nothing in facade version 0.
+ * Like drm_gem_private_object_init(), but the driver owns a reference to
+ * the same reservation from successful initialization through its final
+ * destruction. The driver must call drm_gem_object_release() before
+ * freeing the object, after all reservation users have finished.
  */
+extern int drm_illumos_gem_private_object_init_retained_resv(
+    struct drm_device *dev, struct drm_gem_object *obj, size_t size);
+
+/* Releases a retained reservation. Existing initializers borrow it. */
 extern void drm_gem_object_release(struct drm_gem_object *obj);
 
 extern void drm_gem_object_get(struct drm_gem_object *obj);

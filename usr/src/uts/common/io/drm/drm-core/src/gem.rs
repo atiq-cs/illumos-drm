@@ -81,6 +81,7 @@
 //! to one object type; the table also records the type and refuses a
 //! mismatch.
 
+use alloc::sync::Arc;
 use core::ffi::{CStr, c_int, c_void};
 use core::fmt;
 use core::iter::FusedIterator;
@@ -904,7 +905,7 @@ pub struct GemInner<O: GemObject> {
     core: KArc<GemCore<O>>,
     maps: Mutex<MapList<O>>,
     /// The fences of the work using the object.
-    resv: Resv,
+    resv: Arc<Resv>,
     /// The anonymous-file number of the object's dma-buf, 0 for none; set
     /// and cleared with the device's dma-buf table locked
     /// ([`crate::anon_fd`]).
@@ -992,6 +993,11 @@ impl<O: GemObject> GemRef<O> {
     /// Returns the object's reservation: the fences of the work using it.
     pub fn resv(&self) -> &Resv {
         &self.inner().resv
+    }
+
+    /// Holds the same reservation beyond the last GEM reference.
+    pub fn share_resv(&self) -> Arc<Resv> {
+        Arc::clone(&self.inner().resv)
     }
 
     /// The object's dma-buf number, 0 for none ([`crate::anon_fd`]).
@@ -1656,7 +1662,7 @@ impl<O: GemObject> GemCore<O> {
             common: ObjCommon::new(size),
             core: KArc::clone(this),
             maps: Mutex::new(MapList(KVec::new())),
-            resv: Resv::new(),
+            resv: Arc::new(Resv::new()),
             dmabuf: AtomicU32::new(0),
             obj,
         };

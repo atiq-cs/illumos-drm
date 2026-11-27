@@ -917,14 +917,6 @@ unsafe extern "C" {
     pub fn drm_illumos_resv_is_locked(obj: *mut dma_resv) -> bool;
 }
 unsafe extern "C" {
-    pub fn drm_illumos_resv_replace_fences(
-        obj: *mut dma_resv,
-        context: u64,
-        fence: *mut dma_fence,
-        usage: dma_resv_usage,
-    ) -> core::ffi::c_int;
-}
-unsafe extern "C" {
     pub fn drm_illumos_resv_fences(
         obj: *mut dma_resv,
         usage: dma_resv_usage,
@@ -933,6 +925,14 @@ unsafe extern "C" {
         usages: *mut u8,
         max: u32,
         count: *mut u32,
+    ) -> core::ffi::c_int;
+}
+unsafe extern "C" {
+    pub fn drm_illumos_resv_replace_fences(
+        obj: *mut dma_resv,
+        context: u64,
+        fence: *mut dma_fence,
+        usage: dma_resv_usage,
     ) -> core::ffi::c_int;
 }
 #[repr(C)]
@@ -1102,6 +1102,13 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn drm_gem_private_object_init(dev: *mut drm_device, obj: *mut drm_gem_object, size: usize)
     -> core::ffi::c_int;
+}
+unsafe extern "C" {
+    pub fn drm_illumos_gem_private_object_init_retained_resv(
+        dev: *mut drm_device,
+        obj: *mut drm_gem_object,
+        size: usize,
+    ) -> core::ffi::c_int;
 }
 unsafe extern "C" {
     pub fn drm_gem_object_release(obj: *mut drm_gem_object);
@@ -1478,8 +1485,7 @@ pub struct drm_illumos_prime_export_funcs {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of drm_illumos_prime_export_funcs"][::core::mem::size_of::<drm_illumos_prime_export_funcs>() - 16usize];
-    ["Alignment of drm_illumos_prime_export_funcs"]
-        [::core::mem::align_of::<drm_illumos_prime_export_funcs>() - 8usize];
+    ["Alignment of drm_illumos_prime_export_funcs"][::core::mem::align_of::<drm_illumos_prime_export_funcs>() - 8usize];
     ["Offset of field: drm_illumos_prime_export_funcs::pin"]
         [::core::mem::offset_of!(drm_illumos_prime_export_funcs, pin) - 0usize];
     ["Offset of field: drm_illumos_prime_export_funcs::unpin"]
