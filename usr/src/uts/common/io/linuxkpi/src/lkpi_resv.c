@@ -131,20 +131,6 @@ lkpi_dma_resv_unlock(struct dma_resv *obj)
 		 */
 		obj->lock.ctx = NULL;
 		if (drm_illumos_resv_unlock_ctx(obj, ctx->stamp) != 0) {
-			/*
-			 * Not this transaction's: a stale record over a lock
-			 * this thread took without one is released as such
-			 * (the core refuses, with a warning, if this thread
-			 * does not hold it either), never left locked behind
-			 * a thread returning to user space.
-			 */
-			if (drm_illumos_resv_is_locked(obj)) {
-				WARN_ONCE(1, "dma_resv_unlock: stale "
-				    "transaction record; plain unlock");
-				(dma_resv_unlock)(obj);
-				if (!drm_illumos_resv_is_locked(obj))
-					return;
-			}
 			obj->lock.ctx = ctx;
 			return;
 		}

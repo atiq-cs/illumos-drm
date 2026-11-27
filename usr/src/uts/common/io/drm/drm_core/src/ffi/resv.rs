@@ -23,9 +23,10 @@ unsafe fn resv<'a>(obj: *const f::dma_resv) -> Option<&'a Resv> {
     if obj.is_null() {
         return None;
     }
-    // SAFETY: the caller's contract; set by fobj::init_public.
-    let p = unsafe { (*obj).__core[0] };
-    if p == 0 {
+    // SAFETY: the caller holds the reservation storage.
+    let (p, check) = unsafe { ((*obj).__core[0], (*obj).__core[1]) };
+    let tag = check ^ p ^ (obj as u64);
+    if p == 0 || !matches!(tag, crate::MAGIC_RESV | crate::MAGIC_RESV_GEM) {
         return None;
     }
     // SAFETY: the object's live reservation.
@@ -201,6 +202,7 @@ pub unsafe extern "C" fn dma_resv_init(obj: *mut f::dma_resv) {
     // SAFETY: the caller's structure, not in use yet.
     unsafe {
         (*obj).__core[0] = 0;
+        (*obj).lock.ctx = core::ptr::null_mut();
         (*obj).__core[1] = 0;
     }
     // The kernel's allocator waits for memory (KM_SLEEP), as for every
@@ -243,35 +245,6 @@ pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
         (*obj).__core[0] = 0;
         (*obj).__core[1] = 0;
         drop(Box::from_raw(p as *mut Resv));
-    }
-}
-
-/// Gives a GEM object's `_resv` a reservation of its own before the core's
-/// object (and with it the core's reservation) goes, with the fences moved
-/// over. Linux's order: the driver's free still uses `obj->_resv` (TTM's
-/// `ttm_bo_release()` locks and tests it, its delayed delete waits on it
-/// from a work queue) until the driver's destroy calls
-/// `drm_gem_object_release()`, which releases it (`dma_resv_fini`). A
-/// reservation that is not a GEM object's is left alone.
-///
-/// # Safety
-/// `obj` is the `_resv` of a GEM object whose core object is being
-/// destroyed and still alive; nobody holds its lock.
-pub(crate) unsafe fn detach_gem_resv(obj: *mut f::dma_resv, ctx: &ddi::Sleepable) {
-    // SAFETY: the caller's structure.
-    let (c0, c1) = unsafe { ((*obj).__core[0], (*obj).__core[1]) };
-    if c0 == 0 || c1 != c0 ^ crate::MAGIC_RESV_GEM ^ (obj as u64) {
-        return;
-    }
-    // SAFETY: the core object's reservation, alive during its release.
-    let old = unsafe { &*(c0 as *const Resv) };
-    let new = Box::new(Resv::new());
-    old.move_fences_to(&new, ctx);
-    let p = Box::into_raw(new) as u64;
-    // SAFETY: the caller's structure; from here dma_resv_fini frees it.
-    unsafe {
-        (*obj).__core[0] = p;
-        (*obj).__core[1] = p ^ crate::MAGIC_RESV ^ (obj as u64);
     }
 }
 
