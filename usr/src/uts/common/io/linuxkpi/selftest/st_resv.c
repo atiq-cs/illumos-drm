@@ -14,7 +14,12 @@
  *   contexts and Linux's back-off protocol, many times: no deadlock, no
  *   two holders;
  * - dma_resv_get_singleton()'s fence array reports signalled by polling
- *   its children before anyone enabled signalling, and is released.
+ *   its children before anyone enabled signalling, and is released;
+ * - a byte copy of a reservation a transaction holds (TTM's ghost
+ *   objects) is refused until it is initialised, then has a reservation
+ *   of its own with an empty transaction record, while the original
+ *   stays held by its transaction; a plain trylock clears a stale
+ *   record on success.
  */
 
 #include <linux/completion.h>
@@ -24,6 +29,7 @@
 #include <linux/kref.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/string.h>
 #include <linux/workqueue.h>
 #include <linux/ww_mutex.h>
 
@@ -355,10 +361,92 @@ out:
 	kfree(r);
 }
 
+/* --- byte copies and the transaction record --------------------------- */
+
+static void
+st_copy(void)
+{
+	struct dma_resv *orig = kzalloc(sizeof (*orig), GFP_KERNEL);
+	struct dma_resv *copy = kzalloc(sizeof (*copy), GFP_KERNEL);
+	struct ww_acquire_ctx ctx, seed;
+	bool locked;
+
+	if (orig == NULL || copy == NULL) {
+		CHECK("copy: allocation", 0);
+		kfree(orig);
+		kfree(copy);
+		return;
+	}
+	dma_resv_init(orig);
+	ww_acquire_init(&ctx, &reservation_ww_class);
+	if (dma_resv_lock(orig, &ctx) != 0) {
+		CHECK("copy: transaction lock of the original", 0);
+		ww_acquire_fini(&ctx);
+		dma_resv_fini(orig);
+		kfree(orig);
+		kfree(copy);
+		return;
+	}
+	ww_acquire_done(&ctx);
+
+	/* TTM's ghost: the whole structure, record included. */
+	memcpy(copy, orig, sizeof (*copy));
+	CHECK("copy: refused before init (not held)", !dma_resv_held(copy));
+	CHECK("copy: trylock fails before init", !dma_resv_trylock(copy));
+
+	dma_resv_init(copy);
+	CHECK("copy: init empties the record", copy->lock.ctx == NULL);
+	CHECK("copy: init gives it a reservation of its own",
+	    !dma_resv_held(copy));
+	locked = dma_resv_lock(copy, NULL) == 0;
+	CHECK("copy: plain lock", locked);
+	CHECK("copy: plain lock has no record", copy->lock.ctx == NULL);
+	/* The unlock below must not depend on the checks above. */
+	copy->lock.ctx = NULL;
+	if (locked)
+		dma_resv_unlock(copy);
+	CHECK("copy: unlock releases it", !dma_resv_held(copy));
+
+	/* A stale record (a valid context) before a plain trylock. */
+	ww_acquire_init(&seed, &reservation_ww_class);
+	copy->lock.ctx = &seed;
+	locked = dma_resv_trylock(copy);
+	CHECK("trylock of an unlocked reservation", locked);
+	CHECK("trylock clears a stale record",
+	    locked && copy->lock.ctx == NULL);
+	copy->lock.ctx = NULL;
+	if (locked)
+		dma_resv_unlock(copy);
+	CHECK("trylock leaves the stale context's count", seed.acquired == 0);
+	ww_acquire_fini(&seed);
+	CHECK("copy: unlocked before fini", !dma_resv_held(copy));
+	dma_resv_fini(copy);
+	/* Fini clears the tail: the facade refuses the structure after. */
+	locked = dma_resv_trylock(copy);
+	CHECK("copy: fini releases its reservation", !locked);
+	if (locked) {
+		dma_resv_unlock(copy);
+		dma_resv_fini(copy);
+	}
+
+	/* The original: still the transaction's, until its own unlock. */
+	CHECK("copy: the original stays held", dma_resv_held(orig));
+	CHECK("copy: the original keeps its record and count",
+	    orig->lock.ctx == &ctx && ctx.acquired == 1);
+	dma_resv_unlock(orig);
+	CHECK("copy: the original's unlock ends the transaction's hold",
+	    !dma_resv_held(orig) && ctx.acquired == 0);
+	ww_acquire_fini(&ctx);
+	dma_resv_fini(orig);
+	kfree(copy);
+	kfree(orig);
+}
+
 void
 st_resv_tests(void)
 {
 	st_walks();
 	st_transactions();
 	st_arrays();
+	st_copy();
 }
