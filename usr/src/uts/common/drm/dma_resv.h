@@ -98,10 +98,16 @@ extern bool dma_resv_test_signaled(struct dma_resv *obj,
  *	a driver's own reservation (not a GEM object's _resv): init gives it
  *	a core reservation, fini releases it (a GEM object's reservation is
  *	the core's: fini does nothing for it). Thread context; init waits
- *	for memory.
+ *	for memory. The storage of a reservation initialised for the first
+ *	time must be zeroed (kzalloc, a static, or `= { 0 }`): init reads
+ *	the two words of __core to recognise a reservation that has one
+ *	already, and keeps that one. A byte copy of another reservation
+ *	does not match its new address and is set up as a fresh one, with
+ *	an empty transaction record (lock.ctx).
  * dma_resv_trylock()
  *	takes the lock without waiting, as dma_resv_lock(obj, NULL) would;
- *	false if anyone holds it.
+ *	false if anyone holds it. A lock taken here belongs to no
+ *	transaction: success clears lock.ctx; failure leaves it alone.
  * drm_illumos_ww_stamp(), drm_illumos_resv_lock_ctx(),
  * drm_illumos_resv_unlock_ctx()
  *	transactions that a compatibility layer keeps (Linux's

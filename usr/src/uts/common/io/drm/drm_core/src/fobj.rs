@@ -410,6 +410,10 @@ pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r:
         (*obj).dev = core.ddev();
         (*obj).size = r.object().size();
         (*obj).resv = ptr::addr_of_mut!((*obj)._resv);
+        // A new reservation belongs to no transaction, whatever the
+        // driver's storage held before (recycled, not zeroed): the
+        // layer's unlock would follow a stale record.
+        (*obj)._resv.lock.ctx = ptr::null_mut();
         (*obj)._resv.__core[0] = r.resv() as *const _ as u64;
         // Bound to the structure's address (as `__core` with MAGIC_GEM): a
         // byte copy of the object (TTM's ghost objects) does not carry a

@@ -17,8 +17,18 @@ use crate::devcore::neg;
 
 /// The core reservation of a structure the facade set up.
 ///
+/// The tag check refuses a structure whose address, stored pointer and
+/// tag do not belong together: a byte copy of another reservation (TTM's
+/// ghost objects copy a whole BO), or storage the facade never set up. It
+/// does not tell whether the reservation is still alive: a C structure
+/// that stays at its address keeps a matching tag after the core's
+/// reservation has gone (a GEM object's C structure used after its free
+/// callback, for example).
+///
 /// # Safety
-/// `obj` is NULL or the reservation of a GEM object the caller holds.
+/// `obj` is NULL, or a reservation the facade set up whose core
+/// reservation the caller keeps alive (it holds the GEM object, or has
+/// not called `dma_resv_fini`) and nobody reinitialises meanwhile.
 unsafe fn resv<'a>(obj: *const f::dma_resv) -> Option<&'a Resv> {
     if obj.is_null() {
         return None;
@@ -29,7 +39,8 @@ unsafe fn resv<'a>(obj: *const f::dma_resv) -> Option<&'a Resv> {
     if p == 0 || !matches!(tag, crate::MAGIC_RESV | crate::MAGIC_RESV_GEM) {
         return None;
     }
-    // SAFETY: the object's live reservation.
+    // SAFETY: a consistent tuple, and the caller keeps the reservation
+    // alive (the tag alone does not prove that).
     Some(unsafe { &*(p as *const Resv) })
 }
 
@@ -184,7 +195,8 @@ pub unsafe extern "C" fn dma_resv_init(obj: *mut f::dma_resv) {
     }
     // A reservation that has one already (a GEM object's `_resv`, or a
     // second init) keeps it: overwriting would orphan the core's.
-    // SAFETY: the caller's structure; a fresh one holds no matching pair.
+    // SAFETY: the caller's structure; a fresh one is zeroed (dma_resv.h)
+    // and so holds no matching pair.
     let (c0, c1) = unsafe { ((*obj).__core[0], (*obj).__core[1]) };
     // The pair includes the structure's address: a byte copy of another
     // reservation (TTM's ghost objects copy a whole BO) is a fresh one.
@@ -249,14 +261,23 @@ pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
 }
 
 /// Linux's `dma_resv_trylock`: takes the lock without waiting, as
-/// `dma_resv_lock(obj, NULL)` would; false if anyone holds it.
+/// `dma_resv_lock(obj, NULL)` would; false if anyone holds it. A lock
+/// taken here belongs to no transaction: on success the transaction
+/// record (`lock.ctx`) is cleared, whatever the structure held, as the
+/// LinuxKPI layer's plain lock does, so that its unlock never follows a
+/// record this lock did not write. A failed attempt leaves the record
+/// (the holder's) alone.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dma_resv_trylock(obj: *mut f::dma_resv) -> bool {
     // SAFETY: the caller holds the object.
-    match unsafe { resv(obj) } {
-        Some(r) => r.lock().try_lock_raw(),
-        None => false,
+    let Some(r) = (unsafe { resv(obj) }) else { return false };
+    if !r.lock().try_lock_raw() {
+        return false;
     }
+    // SAFETY: the caller's structure; the lock is the calling thread's
+    // now, and only the holder writes the record.
+    unsafe { (*obj).lock.ctx = core::ptr::null_mut() };
+    true
 }
 
 /// A new transaction stamp of the reservation class, for a compatibility
