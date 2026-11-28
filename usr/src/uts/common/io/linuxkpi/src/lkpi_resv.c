@@ -80,27 +80,6 @@ resv_lock(struct dma_resv *obj, struct ww_acquire_ctx *ctx, bool slow,
 	return (ret);
 }
 
-void
-lkpi_dma_resv_init(struct dma_resv *obj)
-{
-	(dma_resv_init)(obj);
-	/*
-	 * A fresh reservation has no transaction; one the facade kept (a
-	 * second init of a live one) keeps its holder's record.
-	 */
-	if (!drm_illumos_resv_is_locked(obj))
-		obj->lock.ctx = NULL;
-}
-
-bool
-lkpi_dma_resv_trylock(struct dma_resv *obj)
-{
-	if (!(dma_resv_trylock)(obj))
-		return (false);
-	obj->lock.ctx = NULL;
-	return (true);
-}
-
 int
 lkpi_dma_resv_lock(struct dma_resv *obj, struct ww_acquire_ctx *ctx,
     bool intr)
