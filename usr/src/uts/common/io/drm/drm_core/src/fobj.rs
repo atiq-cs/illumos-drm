@@ -419,8 +419,7 @@ pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r:
         // byte copy of the object (TTM's ghost objects) does not carry a
         // valid pair, so its dma_resv_init() gives it a reservation of its
         // own instead of sharing this one.
-        (*obj)._resv.__core[1] =
-            (*obj)._resv.__core[0] ^ crate::MAGIC_RESV_GEM ^ (ptr::addr_of!((*obj)._resv) as u64);
+        (*obj)._resv.__core[1] = (*obj)._resv.__core[0] ^ crate::MAGIC_RESV_GEM ^ (ptr::addr_of!((*obj)._resv) as u64);
         let l = ptr::addr_of_mut!((*obj).gpuva.list);
         (*l).next = l;
         (*l).prev = l;
