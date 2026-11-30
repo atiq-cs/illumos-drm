@@ -2,3 +2,5 @@
 *.kmod
 # amdgpu firmware (linux-firmware, AMD licence): fetched, never committed
 usr/src/data/firmware/amdgpu/*.bin
+# interrupted fetch-amdgpu-firmware.sh temporaries
+usr/src/data/firmware/amdgpu/.fetch.*

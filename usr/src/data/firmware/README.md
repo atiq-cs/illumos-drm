@@ -21,28 +21,62 @@ of suspend or runtime power-saving support.
 
 # AMD GPU firmware (amdgpu, Tahiti)
 
-Unmodified binaries of Debian's firmware-amd-graphics 20250410-2 (source
-package firmware-nonfree, a linux-firmware snapshot of 2025-04-10), taken
-from an installed copy (/lib/firmware/amdgpu, symlinks resolved:
-tahiti_ce.bin and tahiti_me.bin are hainan_ce.bin and hainan_me.bin,
-tahiti_pfp.bin is pitcairn_pfp.bin, as linux-firmware links them).
-LICENSE.amdgpu is the licence text Debian gives for amdgpu/*.bin. These are
-binary firmware, not MIT source; do not modify them.
+Unmodified binaries from linux-firmware commit
+16a7a3f83c2f83239b0395faac8da4acbbbb0ffe (2026-11-24), under their own
+names in `amdgpu/`:
+https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/amdgpu?id=16a7a3f83c2f83239b0395faac8da4acbbbb0ffe
+
+That commit's WHENCE lists all eight files in its section
+`Driver: amdgpu - AMD Radeon`, whose licence line is
+`Licence: Redistributable. See LICENSE.amdgpu for details.`, followed by
+`SPDX-License-Identifier: LicenseRef-LICENSE.amdgpu`; the licence is
+`LICENSES/LICENSE.amdgpu` at that commit. `LICENSE.amdgpu` here is that
+file unchanged and is shipped in the IPS license action of
+`driver/graphics/amdgpu-firmware`. It permits redistribution in binary
+form only, requires the notices to accompany the files, and forbids
+reverse engineering, decompilation and disassembly. These are binary
+firmware, not MIT source. This project keeps them byte-identical to the
+verified files recorded in SOURCES; do not modify them (a rule of this
+project, not a quotation of the licence).
+
+The pin and the SHA-256 of every file and of the licence are recorded in
+one place, `amdgpu/SOURCES`; `amdgpu/LICENCE-RECORD.md` quotes the WHENCE
+lines and the licence terms. The firmware is never committed (`.gitignore`).
+Fetch it, checked against SOURCES, with
+
+    sh usr/src/tools/build/fetch-amdgpu-firmware.sh
+
+(`LINUX_FIRMWARE_URL` overrides the base URL; files already present with
+the right hash are not fetched again). `dmake install` (`stage.sh`) then:
+
+- stages none and skips the package when nothing exists at any of the
+  firmware paths;
+- stages all of them when all are regular files and match SOURCES;
+- fails, naming the file, when some are missing, one is not a regular
+  file (a directory or a link to nothing), or a hash differs.
+
+In every case it first checks the committed `LICENSE.amdgpu` against the
+`licence` line of SOURCES and fails, naming the file, when it differs or
+that line is missing.
+
+`dmake package` publishes `driver/graphics/amdgpu-firmware` exactly when
+`dmake install` staged the firmware, and says so when it skips it. Before
+it creates or changes the repository it checks the staged licence and
+firmware in the proto area against the current SOURCES
+(`usr/src/tools/build/check-amdgpu-firmware.sh`, which `stage.sh` uses
+on the workspace) and fails, naming the file, on a mismatch. The package
+keeps its own version, `20261124,5.11-2026.0.0.0`: `PKG_SERIAL`
+re-versions the driver set, not the firmware.
 
 amdgpu requests these for Tahiti: gfx_v6_0 (pfp, me, ce, rlc), gmc_v6_0
 (mc), si_dpm (smc; Tahiti has no _k_smc variant), UVD 3.1 (uvd), VCE 1.0
 (vce_1_0_0.bin, the one VCE 1 image amdgpu requests for Tahiti, Pitcairn
-and Verde; not in the Debian snapshot: taken unmodified from linux-firmware
-master on 2026-11-14, listed in its WHENCE among the amdgpu files under
-the same AMD licence).
+and Verde).
 
-SHA256:
-- amdgpu/tahiti_ce.bin: 04027c3a7c875aaf581ca438ae5ff93ec90002e0e057dc107e7b47048331ee3c
-- amdgpu/tahiti_mc.bin: d33b357cce7af8eabea0fa22197131e7a337fd4201a8cff96ad288cd882af533
-- amdgpu/tahiti_me.bin: 87617358bb876187786c422c3456fef1d072e6532382ecace0847259045131cb
-- amdgpu/tahiti_pfp.bin: aabdb871219fe135cb125c4e38adababdd27a02519324f5534abc00f46b24b5b
-- amdgpu/tahiti_rlc.bin: 46da3468097bb48a24ba47d0cc883695752d8e4f1d333c8a8bdb6e339894bac3
-- amdgpu/tahiti_smc.bin: 6fa1ebd7df9eabfe5764e3f4f1791bfb87a0c9ba970698680bf276b71e5cfa51
-- amdgpu/tahiti_uvd.bin: d10f2a580ad40f44aa5c76c41e9cc3639d2d96f940a57c45e2af1bd7a67c1e7f
-- amdgpu/vce_1_0_0.bin: 7afc816dd95c5d88345e870ca6ebf58550ecc49f74fd56c081ec2c1863fd0200
-- LICENSE.amdgpu: f3c5002a0ab06334ab4b44dc410bc6aafbe3c2aeddcc6669420c3db1c42dd1c9
+Earlier this section gave a Debian firmware-amd-graphics package (and
+linux-firmware master for vce_1_0_0.bin) as the source, and LICENSE.amdgpu
+held Debian's rendering of the licence. The eight files at the commit
+above are byte-identical to the ones listed then (same SHA-256), so they
+are now taken from it. LICENSE.amdgpu is now the upstream text: its body
+is identical to the earlier copy, and AMD's copyright line replaces that
+copy's introductory note.

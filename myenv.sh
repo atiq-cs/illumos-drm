@@ -21,7 +21,8 @@ DDI_MAPFILE=${DDI_MAPFILE:-$CODEMGR_WS/target/ddi.mapfile}
 CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$CODEMGR_WS/target}
 PKGREPO=${PKGREPO:-$CODEMGR_WS/packages/i386/nightly/repo.redist}
 # Empty/unset PKG_SERIAL preserves the manifests' versions (serial 0 today).
-# Set a decimal serial to version all seven packages and in-stack dependencies.
+# Set a decimal serial to version the eight driver-set packages and in-stack
+# dependencies (amdgpu-firmware keeps its own version).
 # PKG_PUBLISHER selects both their publisher and the repository's prefix.
 PKG_SERIAL=${PKG_SERIAL-}
 PKG_PUBLISHER=${PKG_PUBLISHER:-illumos-drm}
