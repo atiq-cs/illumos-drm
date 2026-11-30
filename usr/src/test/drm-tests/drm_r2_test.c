@@ -26,6 +26,14 @@
  * Every check prints PASS or FAIL; the exit status is the number of
  * failures (capped at 255 by the shell).
  *
+ * "drm_r2_test size <card node>" checks only the size of a dma-buf, on any
+ * DRM driver's card node (i915n on a laptop, through that driver's own
+ * cb_ops): it opens the node as one more client, creates a 64x64 dumb
+ * buffer, exports it with PRIME, compares lseek(SEEK_END) and st_size with
+ * the size the kernel gave for the buffer, and destroys it again. It needs
+ * no null driver, does no mode setting, and may run while an X server uses
+ * the card. No script runs it.
+ *
  * Build on illumos, with the patched libdrm headers in $INC:
  *   gcc -m64 -Wall -I$INC -o drm_r2_test drm_r2_test.c \
  *       -L/usr/lib/xorg/amd64 -R/usr/lib/xorg/amd64 -ldrm -lkstat -lpthread -lsocket
@@ -750,6 +758,67 @@ test_dmabuf_size(int card, int render)
 	check(reused == i,
 	    "dma-buf size: each of them reused the first number");
 	check(sync_idle(1), "dma-buf size: every dma-buf file is gone");
+}
+
+/*
+ * drm_r2_test size <card node>: the size of a dma-buf on any DRM driver's
+ * card node, through that driver's own cb_ops. The node is opened as one
+ * more client: CREATE_DUMB, PRIME_HANDLE_TO_FD and DESTROY_DUMB need
+ * neither master nor authentication in the core (as in Linux), so an X
+ * server on the same card keeps its master and its display; nothing here
+ * sets a mode or flips a page. A refusal prints the errno with the FAIL.
+ */
+static int
+size_check(const char *path)
+{
+	struct drm_mode_destroy_dumb dd;
+	uint64_t size = 0;
+	uint32_t h;
+	int card, fd = -1, fd2 = -1;
+
+	card = open(path, O_RDWR | O_CLOEXEC);
+	if (card < 0)
+		(void) printf("  open %s: %s\n", path, strerror(errno));
+	check(card >= 0, "size: open the card node");
+	if (card < 0)
+		return (failures);
+	h = dumb(card, 64, 64, &size);
+	if (h == 0)
+		(void) printf("  CREATE_DUMB: %s\n", strerror(errno));
+	check(h != 0 && size >= 64 * 64 * 4,
+	    "size: create a 64x64 dumb buffer");
+	if (h != 0) {
+		(void) printf("  the kernel gave the buffer %llu bytes\n",
+		    (unsigned long long)size);
+		if (drmPrimeHandleToFD(card, h, DRM_CLOEXEC | DRM_RDWR,
+		    &fd) != 0) {
+			(void) printf("  PRIME_HANDLE_TO_FD: %s\n",
+			    strerror(errno));
+			fd = -1;
+		}
+		check(fd >= 0, "size: export it with PRIME");
+		if (fd >= 0) {
+			check(seek_size_is(fd, size), "size: SEEK_END and "
+			    "st_size are the buffer size, SEEK_SET 0 is 0");
+			check(drmPrimeHandleToFD(card, h, DRM_CLOEXEC,
+			    &fd2) == 0 && seek_size_is(fd2, size),
+			    "size: a second, read-only export has the size");
+		}
+		check(lseek(card, 0, SEEK_END) == 0,
+		    "size: SEEK_END on the card node stays 0");
+		if (fd2 >= 0)
+			(void) close(fd2);
+		if (fd >= 0)
+			(void) close(fd);
+		(void) memset(&dd, 0, sizeof (dd));
+		dd.handle = h;
+		check(drmIoctl(card, DRM_IOCTL_MODE_DESTROY_DUMB, &dd) == 0,
+		    "size: destroy the dumb buffer");
+	}
+	(void) close(card);
+	(void) printf("drm_r2_test size: %d passed, %d failed\n", passes,
+	    failures);
+	return (failures);
 }
 
 static void
@@ -1919,6 +1988,8 @@ main(int argc, char **argv)
 	uint64_t sig0, sig1;
 
 	self_path = argv[0];
+	if (argc == 3 && strcmp(argv[1], "size") == 0)
+		return (size_check(argv[2]));
 	if (argc == 3 && strcmp(argv[1], "prime-child") == 0)
 		return (prime_child(atoi(argv[2])));
 	if (argc == 3 && strcmp(argv[1], "syncobj-child") == 0)
