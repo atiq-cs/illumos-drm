@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "ddi"
 version = "0.0.1"
-source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=5985b9f6e79e6966ea096b20ab202f41cf31fb59#5985b9f6e79e6966ea096b20ab202f41cf31fb59"
+source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=af181c981a7031c9bebfac5f0b1fabbbd5f1749b#af181c981a7031c9bebfac5f0b1fabbbd5f1749b"
 dependencies = [
  "ddi-sys",
  "illumos-kernel-private-sys",
@@ -16,7 +16,7 @@ dependencies = [
 [[package]]
 name = "ddi-sys"
 version = "0.0.1"
-source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=5985b9f6e79e6966ea096b20ab202f41cf31fb59#5985b9f6e79e6966ea096b20ab202f41cf31fb59"
+source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=af181c981a7031c9bebfac5f0b1fabbbd5f1749b#af181c981a7031c9bebfac5f0b1fabbbd5f1749b"
 
 [[package]]
 name = "drm-core"
@@ -58,7 +58,7 @@ version = "0.0.2"
 [[package]]
 name = "illumos-kernel-private-sys"
 version = "0.0.1"
-source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=5985b9f6e79e6966ea096b20ab202f41cf31fb59#5985b9f6e79e6966ea096b20ab202f41cf31fb59"
+source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=af181c981a7031c9bebfac5f0b1fabbbd5f1749b#af181c981a7031c9bebfac5f0b1fabbbd5f1749b"
 dependencies = [
  "ddi-sys",
 ]
@@ -66,7 +66,7 @@ dependencies = [
 [[package]]
 name = "illumos-kernel-private-virtio-sys"
 version = "0.0.1"
-source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=5985b9f6e79e6966ea096b20ab202f41cf31fb59#5985b9f6e79e6966ea096b20ab202f41cf31fb59"
+source = "git+https://code.aopc.cloud/illumos/illumos-ddi.git?rev=af181c981a7031c9bebfac5f0b1fabbbd5f1749b#af181c981a7031c9bebfac5f0b1fabbbd5f1749b"
 dependencies = [
  "ddi-sys",
 ]

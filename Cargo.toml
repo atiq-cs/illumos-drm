@@ -40,8 +40,8 @@ drm-facade-sys = { path = "usr/src/uts/common/io/drm/drm-facade-sys" }
 # framework (feature unstable-gate-cda5b9a49f-virtio, checked at illumos
 # 7e802e88a3), the CharTable glue, the cb_ops: form of module!,
 # Driver::load and module_loaded; the branch adds table_glue::prop_op and
-# CharDevice::size (the size of a dma-buf). Move to main once it is merged.
-ddi = { git = "https://code.aopc.cloud/illumos/illumos-ddi.git", rev = "5985b9f6e79e6966ea096b20ab202f41cf31fb59", default-features = false }
+# CharTable::prop_size (the size of a dma-buf). Move to main once it is merged.
+ddi = { git = "https://code.aopc.cloud/illumos/illumos-ddi.git", rev = "af181c981a7031c9bebfac5f0b1fabbbd5f1749b", default-features = false }
 serde_json = "1"
 
 # Kernel modules are linked by `ld -ztype=kmod`, not by rustc. Keep debug
