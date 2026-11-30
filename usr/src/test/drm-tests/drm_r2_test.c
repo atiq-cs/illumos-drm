@@ -2054,12 +2054,29 @@ release_hold(void)
 	return (failures);
 }
 
+/*
+ * A forked child shares the output files with the parent. If the files are
+ * not in append mode, writes of the two that overlap can overwrite each
+ * other (seen on ZFS).
+ */
+static void
+stdio_append(void)
+{
+	int fd, fl;
+
+	for (fd = 1; fd <= 2; fd++) {
+		if ((fl = fcntl(fd, F_GETFL)) != -1)
+			(void) fcntl(fd, F_SETFL, fl | O_APPEND);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
 	int card, render;
 	uint64_t sig0, sig1;
 
+	stdio_append();
 	self_path = argv[0];
 	if (argc == 3 && strcmp(argv[1], "size") == 0)
 		return (size_check(argv[2]));
