@@ -1131,26 +1131,34 @@ libdrm and Mesa learn the size of an imported buffer. specfs takes the
 size of a character device from the `Size` property of its device number
 (`spec_size`), so the drivers' `prop_op(9E)` is the core's `drm_prop_op`
 (illumos-ddi `table_glue::prop_op`): it answers `Size` for a dma-buf's
-anonymous minor through the kernel's `ddi_prop_op_size`, from the object
-under the anonymous-file table mutex, and passes every other request to
-`ddi_prop_op(9F)` unchanged. The card, render, sync object and sync file
-files keep size 0. A driver built against an earlier facade keeps
-`ddi_prop_op` and size 0 until it is rebuilt. The packages are versioned
-0.0.2.2, with the pairing rules of 0.0.2.1 for facade 2.1.
-`ddi_prop_op_size` registers the dynamic properties `Size` and `Nblocks`
-on the node at its first use; `prtconf -v` then asks `Size` of the card
-and render minors, which have none and show nothing, as before.
+anonymous minor of the node it is asked on through the kernel's
+`ddi_prop_op_size`, from the object under the anonymous-file table mutex,
+answers a NULL property name with `DDI_PROP_INVAL_ARG`, and passes every
+other request to `ddi_prop_op(9F)` unchanged, where a `Size` or `size`
+property of the node could still answer. The card, render, sync object
+and sync file files keep size 0. A driver built against an earlier
+facade keeps `ddi_prop_op` and size 0 until it is rebuilt. The packages
+are versioned 0.0.2.2, with the pairing rules of 0.0.2.1 for facade 2.1.
+Since `prop_op(9E)` is no longer `ddi_prop_op`, a device tree snapshot
+(`prtconf -v`) calls it for each entry of the driver property list instead
+of copying the entry; those requests are passed on. `ddi_prop_op_size`
+installs the dynamic properties `Size` and `Nblocks` on a node that has
+no dynamic list at its first use; a snapshot then asks `Size` of the
+node's character minors, card and render included, which have none and
+show nothing.
 
-specfs caches the size on the device number until a file of it closes,
-and the anonymous minor numbers are reused first fit: a buffer exported
-after another one's last close usually gets its number, and reports its
-own size (`drm_r2_test`). One sequence is known to leave the previous
-buffer's size in the cache: a privileged process opens a `mknod(2)` node
-of the number twice while the last file of the number closes, an open
-that fails closes the minor without specfs's close lock, and a `stat` in
-between caches the old size, which the next buffer on that number then
-reports until its first close. Only `st_size` and `SEEK_END` are wrong
-then; mappings are checked against the object's own size.
+specfs caches the size on the device number; every close of a file of
+it clears the cache, as do the first successful open when the cached size
+is zero and `spec_size_invalidate`. The anonymous minor numbers are
+reused first fit: a buffer exported after another one's last close
+usually gets its number, and reports its own size (`drm_r2_test`). One
+sequence is known to leave the previous buffer's size in the cache: a
+privileged process opens a `mknod(2)` node of the number twice while the
+last file of the number closes, an open that fails closes the minor
+without specfs's close lock, and a `stat` in between caches the old size,
+which the next buffer on that number then reports until its first close.
+Only `st_size` and `SEEK_END` are wrong then; mappings are checked
+against the object's own size.
 
 
 **Ioctl semantics.** The permission flags and the behaviour follow Linux
