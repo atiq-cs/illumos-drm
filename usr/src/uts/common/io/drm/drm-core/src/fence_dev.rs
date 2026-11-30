@@ -235,7 +235,7 @@ impl<O: GemObject> SyncCore<O> {
         self.publish();
     }
 
-    /// The size of anonymous minor `id` for specfs (`CharDevice::size`):
+    /// The size of anonymous minor `id` for specfs (`Device::dmabuf_size`):
     /// a dma-buf's size, `None` for a sync object or sync file.
     pub(crate) fn anon_size(&self, id: u32) -> Option<u64> {
         self.anon.dmabuf_size(id)
