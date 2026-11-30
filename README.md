@@ -1135,8 +1135,12 @@ anonymous minor of the node it is asked on through the kernel's
 `ddi_prop_op_size`, from the object under the anonymous-file table mutex,
 answers a NULL property name with `DDI_PROP_INVAL_ARG`, and passes every
 other request to `ddi_prop_op(9F)` unchanged, where a `Size` or `size`
-property of the node could still answer. The card, render, sync object
-and sync file files keep size 0. A driver built against an earlier
+property of the node could still answer. Card, render and clone minors
+and `DDI_DEV_T_ANY` and `DDI_DEV_T_NONE` are passed on by the minor
+number alone, before any device lookup; an anonymous minor that is not a
+dma-buf (a sync object or a sync file) is looked up under the
+anonymous-file table mutex and then passed on. The card, render, sync
+object and sync file files keep size 0. A driver built against an earlier
 facade keeps `ddi_prop_op` and size 0 until it is rebuilt. The packages
 are versioned 0.0.2.2, with the pairing rules of 0.0.2.1 for facade 2.1.
 Since `prop_op(9E)` is no longer `ddi_prop_op`, a device tree snapshot
@@ -1155,14 +1159,19 @@ specfs caches the size on the device number; every close of a file of
 it clears the cache, as do the first successful open when the cached size
 is zero and `spec_size_invalidate`. The anonymous minor numbers are
 reused first fit: a buffer exported after another one's last close
-usually gets its number, and reports its own size (`drm_r2_test`). One
+usually gets its number, and reports its own size; `drm_r2_test` checks
+that ordinary reuse by a later export, with no special node (the suite
+runs as root). One
 sequence is known to leave the previous buffer's size in the cache: a
 privileged process opens a `mknod(2)` node of the number twice while the
 last file of the number closes, an open that fails closes the minor
 without specfs's close lock, and a `stat` in between caches the old size,
 which the next buffer on that number then reports until its first close.
-Only `st_size` and `SEEK_END` are wrong then; mappings are checked
-against the object's own size.
+What reads the size is wrong then: `st_size`, and `lseek(2)` with
+`SEEK_END`, `SEEK_HOLE` and `SEEK_DATA` (the anonymous files answer the
+kernel's `_FIO_SEEK_DATA` and `_FIO_SEEK_HOLE` with `ENOTTY`, so `lseek`
+uses the attribute size, `lseek64` in `syscall/lseek.c`). Mappings are
+not affected: they are checked against the object's own size.
 
 
 **Ioctl semantics.** The permission flags and the behaviour follow Linux
