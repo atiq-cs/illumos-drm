@@ -67,6 +67,10 @@ firmware in the proto area against the current SOURCES
 on the workspace) and fails, naming the file, on a mismatch. The package
 keeps its own version, `20261124,5.11-2026.0.0.0`: `PKG_SERIAL`
 re-versions the driver set, not the firmware.
+`driver/graphics/amdgpu` requires `driver/graphics/amdgpu-firmware`, so a
+repository built without the firmware files holds a driver package that
+cannot be installed until a repository with `amdgpu-firmware` is also
+configured.
 
 amdgpu requests these for Tahiti: gfx_v6_0 (pfp, me, ce, rlc), gmc_v6_0
 (mc), si_dpm (smc; Tahiti has no _k_smc variant), UVD 3.1 (uvd), VCE 1.0

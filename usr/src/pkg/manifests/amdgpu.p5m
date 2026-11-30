@@ -12,7 +12,8 @@
 # usr/src/uts/intel/io/i915n/gen-license.sh (MODULE=amdgpu) from the
 # module's linux-inputs.txt. The firmware is the separate package
 # driver/graphics/amdgpu-firmware (unmodified AMD microcode with its own
-# licence, usr/src/data/firmware/README.md).
+# licence, usr/src/data/firmware/README.md), required below without a
+# version: it is versioned by its linux-firmware date, not by this set.
 #
 set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu@0.0.2.2,5.11-2026.0.0.0
 set name=pkg.summary value="AMD GPU driver from Linux amdgpu (bring-up)"
@@ -40,6 +41,7 @@ depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.2 type=require
 depend fmri=pkg:/driver/graphics/drm-helpers@0.0.2.2 type=require
 depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.2 type=require
 depend fmri=pkg:/driver/graphics/drmadm@0.0.2.2 type=require
+depend fmri=pkg:/driver/graphics/amdgpu-firmware type=require
 depend fmri=pkg:/driver/graphics/drm-core@0.0.2.2 type=incorporate
 depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.2 type=incorporate
 depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.2 type=incorporate
