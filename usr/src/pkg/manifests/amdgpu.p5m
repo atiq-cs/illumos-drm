@@ -10,13 +10,13 @@
 # Built and published by the gate (dmake install; dmake package): the
 # licence file LICENSE.amdgpu is written by
 # usr/src/uts/intel/io/i915n/gen-license.sh (MODULE=amdgpu) from the
-# module's linux-inputs.txt. The firmware is unmodified AMD microcode with
-# its own licence (usr/src/data/firmware/README.md); it is not in Git, and
-# usr/src/tools/build/stage.sh refuses to stage without it.
+# module's linux-inputs.txt. The firmware is the separate package
+# driver/graphics/amdgpu-firmware (unmodified AMD microcode with its own
+# licence, usr/src/data/firmware/README.md).
 #
 set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu@0.0.2.2,5.11-2026.0.0.0
 set name=pkg.summary value="AMD GPU driver from Linux amdgpu (bring-up)"
-set name=pkg.description value="amdgpu, the amdgpu driver of Linux v7.2 built for the illumos-drm DRM core and its Linux compatibility layer, for bring-up tests on Southern Islands GPUs (Tahiti). Untested. Includes the Tahiti firmware. Ships no PCI aliases."
+set name=pkg.description value="amdgpu, the amdgpu driver of Linux v7.2 built for the illumos-drm DRM core and its Linux compatibility layer, for bring-up tests on Southern Islands GPUs (Tahiti). Untested. The Tahiti firmware is in driver/graphics/amdgpu-firmware. Ships no PCI aliases."
 set name=info.classification value=org.opensolaris.category.2008:Drivers/Display
 set name=info.source-url value=https://code.aopc.cloud/illumos/illumos-drm
 set name=variant.arch value=i386
@@ -44,16 +44,3 @@ depend fmri=pkg:/driver/graphics/drm-core@0.0.2.2 type=incorporate
 depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.2 type=incorporate
 depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.2 type=incorporate
 license LICENSE.amdgpu license=MIT-amdgpu
-
-# Unmodified AMD firmware (Tahiti); a separate licence from the driver.
-dir path=kernel/firmware owner=root group=sys mode=0755
-dir path=kernel/firmware/amdgpu owner=root group=sys mode=0755
-file usr/src/data/firmware/amdgpu/tahiti_ce.bin path=kernel/firmware/amdgpu/tahiti_ce.bin owner=root group=sys mode=0444 reboot-needed=true
-file usr/src/data/firmware/amdgpu/tahiti_mc.bin path=kernel/firmware/amdgpu/tahiti_mc.bin owner=root group=sys mode=0444 reboot-needed=true
-file usr/src/data/firmware/amdgpu/tahiti_me.bin path=kernel/firmware/amdgpu/tahiti_me.bin owner=root group=sys mode=0444 reboot-needed=true
-file usr/src/data/firmware/amdgpu/tahiti_pfp.bin path=kernel/firmware/amdgpu/tahiti_pfp.bin owner=root group=sys mode=0444 reboot-needed=true
-file usr/src/data/firmware/amdgpu/tahiti_rlc.bin path=kernel/firmware/amdgpu/tahiti_rlc.bin owner=root group=sys mode=0444 reboot-needed=true
-file usr/src/data/firmware/amdgpu/tahiti_smc.bin path=kernel/firmware/amdgpu/tahiti_smc.bin owner=root group=sys mode=0444 reboot-needed=true
-file usr/src/data/firmware/amdgpu/tahiti_uvd.bin path=kernel/firmware/amdgpu/tahiti_uvd.bin owner=root group=sys mode=0444 reboot-needed=true
-file usr/src/data/firmware/amdgpu/vce_1_0_0.bin path=kernel/firmware/amdgpu/vce_1_0_0.bin owner=root group=sys mode=0444 reboot-needed=true
-license usr/src/data/firmware/LICENSE.amdgpu license=AMD-firmware

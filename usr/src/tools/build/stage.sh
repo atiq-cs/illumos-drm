@@ -9,6 +9,25 @@ copy() {
     cp -f "$repo/$1" "$root/$2"
     chmod "$3" "$root/$2"
 }
+# amdgpu's firmware is not in Git (usr/src/data/firmware/README.md). Decided
+# before anything is copied, by check-amdgpu-firmware.sh on the workspace:
+# LICENSE.amdgpu, staged in every case, must match SOURCES; nothing at any
+# firmware path: its package is skipped; all present with the SHA-256 of
+# SOURCES: they are staged; anything else fails. The decision is written to
+# $root/amdgpu-firmware.stage (staged, skipped, or failed until stage.sh
+# completes), which dmake package reads.
+mkdir -p "$root"
+echo failed > "$root/amdgpu-firmware.stage"
+case $(sh "$repo/usr/src/tools/build/check-amdgpu-firmware.sh" "$repo" stage) in
+absent)
+    fwstate=skipped
+    echo "stage: amdgpu firmware absent, package driver/graphics/amdgpu-firmware is skipped (fetch-amdgpu-firmware.sh)"
+    ;;
+complete) fwstate=staged ;;
+*) exit 1 ;;
+esac
+fwlist=$(awk '$1 == "file" && $2 ~ /^usr\/src\/data\/firmware\/amdgpu\// {print $2}' \
+    "$repo/usr/src/pkg/manifests/amdgpu-firmware.p5m")
 copy LICENSE LICENSE 0444
 for f in usr/src/uts/common/drm/LICENSE \
     usr/src/uts/common/io/drm_helpers/drm_mm/LICENSE \
@@ -36,11 +55,10 @@ done
 for f in skl_dmc_ver1_27.bin kbl_dmc_ver1_04.bin; do
     copy "usr/src/data/firmware/i915/$f" "kernel/firmware/i915/$f" 0444
 done
-# amdgpu's firmware is not in Git (usr/src/data/firmware/README.md): every
-# blob the manifest names must be present.
-grep '^file usr/src/data/firmware/amdgpu/' "$repo/usr/src/pkg/manifests/amdgpu.p5m" |
-    awk '{print $2}' | while read -r f; do
-    [ -f "$repo/$f" ] || { echo "stage: missing amdgpu firmware $f" >&2; exit 1; }
-    copy "$f" "$f" 0444
-    copy "$f" "kernel/firmware/amdgpu/${f##*/}" 0444
-done
+if [ "$fwstate" = staged ]; then
+    for f in $fwlist; do
+        copy "$f" "$f" 0444
+        copy "$f" "kernel/firmware/amdgpu/${f##*/}" 0444
+    done
+fi
+echo "$fwstate" > "$root/amdgpu-firmware.stage"

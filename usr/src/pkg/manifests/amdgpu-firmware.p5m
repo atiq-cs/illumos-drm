@@ -1,0 +1,36 @@
+#
+# SPDX-License-Identifier: MIT
+# Copyright 2026 The illumos-drm authors
+#
+# Unmodified AMD GPU firmware for amdgpu on Southern Islands (Tahiti), from
+# linux-firmware commit 16a7a3f83c2f83239b0395faac8da4acbbbb0ffe
+# (2026-11-24; WHENCE section "Driver: amdgpu - AMD Radeon", licence
+# LICENSES/LICENSE.amdgpu). The component version is that commit's date;
+# dmake package applies publisher.mog but not serial.mog to this package,
+# so its FMRI ends in ,5.11-2026.0.0.0 whatever PKG_SERIAL the driver set
+# is published with.
+# The files are not in Git: usr/src/tools/build/fetch-amdgpu-firmware.sh
+# fetches them and checks them against usr/src/data/firmware/amdgpu/SOURCES,
+# usr/src/tools/build/stage.sh stages them only when all are present with
+# those hashes, and dmake package publishes this package only when they
+# were staged (usr/src/data/firmware/README.md).
+#
+set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu-firmware@20261124,5.11-2026.0.0.0
+set name=pkg.summary value="AMD GPU firmware for amdgpu (Tahiti)"
+set name=pkg.description value="Unmodified AMD firmware from linux-firmware commit 16a7a3f83c2f83239b0395faac8da4acbbbb0ffe for the amdgpu driver on Southern Islands GPUs (Tahiti): graphics (ce, me, pfp, rlc), memory controller (mc), power management (smc), UVD and VCE 1.0. Redistributable in binary form under AMD's licence."
+set name=info.classification value=org.opensolaris.category.2008:Drivers/Display
+set name=info.source-url value=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/amdgpu?id=16a7a3f83c2f83239b0395faac8da4acbbbb0ffe
+set name=variant.arch value=i386
+set name=org.opensolaris.consolidation value=userland
+dir  path=kernel owner=root group=sys mode=0755
+dir  path=kernel/firmware owner=root group=sys mode=0755
+dir  path=kernel/firmware/amdgpu owner=root group=sys mode=0755
+file usr/src/data/firmware/amdgpu/tahiti_ce.bin path=kernel/firmware/amdgpu/tahiti_ce.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/tahiti_mc.bin path=kernel/firmware/amdgpu/tahiti_mc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/tahiti_me.bin path=kernel/firmware/amdgpu/tahiti_me.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/tahiti_pfp.bin path=kernel/firmware/amdgpu/tahiti_pfp.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/tahiti_rlc.bin path=kernel/firmware/amdgpu/tahiti_rlc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/tahiti_smc.bin path=kernel/firmware/amdgpu/tahiti_smc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/tahiti_uvd.bin path=kernel/firmware/amdgpu/tahiti_uvd.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/vce_1_0_0.bin path=kernel/firmware/amdgpu/vce_1_0_0.bin owner=root group=sys mode=0444 reboot-needed=true
+license usr/src/data/firmware/LICENSE.amdgpu license=AMD-firmware
