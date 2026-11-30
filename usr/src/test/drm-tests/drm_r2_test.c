@@ -648,24 +648,47 @@ export_dumb(int card, uint32_t w, uint32_t h, uint64_t *size, uint32_t *hp)
 	return (fd);
 }
 
-/* Whether SEEK_END, st_size and SEEK_SET 0 of fd agree with size. */
+/*
+ * Whether SEEK_END, st_size and SEEK_SET 0 of fd agree with size. A
+ * failing call prints its operation and errno; a call that succeeds with
+ * a wrong value prints the value.
+ */
 static int
 seek_size_is(int fd, uint64_t size)
 {
 	struct stat st;
-	off_t end = lseek(fd, 0, SEEK_END);
-	int ok = end >= 0 && (uint64_t)end == size;
+	off_t end, set;
+	int ok, err;
 
-	if (!ok)
+	end = lseek(fd, 0, SEEK_END);
+	err = errno;
+	ok = end >= 0 && (uint64_t)end == size;
+	if (end < 0)
+		(void) printf("  lseek(SEEK_END): %s\n", strerror(err));
+	else if (!ok)
 		(void) printf("  lseek(SEEK_END) = %lld, buffer size %llu\n",
 		    (long long)end, (unsigned long long)size);
 	if (fstat(fd, &st) != 0) {
+		err = errno;
+		(void) printf("  fstat: %s\n", strerror(err));
 		ok = 0;
 	} else if ((uint64_t)st.st_size != size) {
 		(void) printf("  st_size = %lld\n", (long long)st.st_size);
 		ok = 0;
 	}
-	return (ok && lseek(fd, 0, SEEK_SET) == 0);
+	if (!ok)
+		return (0);
+	set = lseek(fd, 0, SEEK_SET);
+	err = errno;
+	if (set != 0) {
+		if (set < 0)
+			(void) printf("  lseek(SEEK_SET): %s\n", strerror(err));
+		else
+			(void) printf("  lseek(SEEK_SET) = %lld\n",
+			    (long long)set);
+		return (0);
+	}
+	return (1);
 }
 
 /*
