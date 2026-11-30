@@ -493,6 +493,20 @@ impl<D: Driver> Device<D> {
         self.index
     }
 
+    /// The size of minor `minor` that specfs reports (`st_size`, `lseek(2)`
+    /// `SEEK_END`), for `prop_op(9E)`: a dma-buf's size, as on Linux;
+    /// `None` for every other minor (card, render and clone minors have
+    /// none, as Linux's `noop_llseek`). It takes only the anonymous-file
+    /// table mutex, which is never held across a call into specfs, reads
+    /// the object's size under it and takes no reference, so nothing is
+    /// dropped (the rules of illumos-ddi `CharTable::prop_size`).
+    pub fn dmabuf_size(&self, minor: Minor) -> Option<u64> {
+        match anon_fd::decode(minor.0) {
+            Some((index, id)) if index == self.index => self.sync.anon_size(id),
+            _ => None,
+        }
+    }
+
     /// Whether the device has a render node.
     pub fn has_render(&self) -> bool {
         self.has_render

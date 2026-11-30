@@ -132,6 +132,7 @@ SYMBOL_SCOPE {
 		drm_minor_instance;
 		drm_mode_size_dumb;
 		drm_open;
+		drm_prop_op;
 		drm_read;
 		drm_rkms_check_plane_helper;
 		drm_rkms_fb_get;

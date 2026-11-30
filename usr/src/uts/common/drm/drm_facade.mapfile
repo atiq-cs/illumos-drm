@@ -126,6 +126,7 @@ SYMBOL_SCOPE {
 		drm_minor_instance	{ FLAGS = EXTERN };
 		drm_mode_size_dumb	{ FLAGS = EXTERN };
 		drm_open	{ FLAGS = EXTERN };
+		drm_prop_op	{ FLAGS = EXTERN };
 		drm_read	{ FLAGS = EXTERN };
 		drm_rkms_check_plane_helper	{ FLAGS = EXTERN };
 		drm_rkms_fb_get	{ FLAGS = EXTERN };
