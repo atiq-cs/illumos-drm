@@ -668,12 +668,22 @@ seek_size_is(int fd, uint64_t size)
 	return (ok && lseek(fd, 0, SEEK_SET) == 0);
 }
 
-static dev_t
-rdev_of(int fd)
+/*
+ * Reads the device number of fd into *rdev; a failed fstat prints which
+ * descriptor it was and returns 0.
+ */
+static int
+rdev_read(int fd, dev_t *rdev, const char *which)
 {
 	struct stat st;
 
-	return (fstat(fd, &st) == 0 ? st.st_rdev : (dev_t)-1);
+	if (fd < 0 || fstat(fd, &st) != 0) {
+		(void) printf("  fstat of %s failed: %s\n", which,
+		    fd < 0 ? "no descriptor" : strerror(errno));
+		return (0);
+	}
+	*rdev = st.st_rdev;
+	return (1);
 }
 
 static void
@@ -683,8 +693,8 @@ test_dmabuf_size(int card, int render)
 	    { 32, 32 } };
 	uint64_t sa = 0, sb = 0, sc = 0, s;
 	uint32_t ha, hb, hc, h;
-	int a, a2 = -1, b, c, fd, i, ok, reused;
-	dev_t ra, rb;
+	int a, a2 = -1, b, c, fd, i, ok, reused, ra_ok, rb_ok, rc_ok;
+	dev_t ra = 0, rb = 0, rc = 0, r;
 	void *m;
 
 	/* The card and render nodes have no size, as Linux's noop_llseek. */
@@ -693,14 +703,17 @@ test_dmabuf_size(int card, int render)
 
 	a = export_dumb(card, 256, 256, &sa, &ha);
 	check(a >= 0, "dma-buf size: export a 256x256 dumb buffer");
-	if (a < 0)
+	if (a < 0) {
+		if (ha != 0)
+			gem_close(card, ha);
 		return;
+	}
 	check(seek_size_is(a, sa),
 	    "dma-buf size: SEEK_END and st_size are the buffer size, "
 	    "SEEK_SET 0 is 0");
 	check(drmPrimeHandleToFD(card, ha, 0, &a2) == 0 && seek_size_is(a2, sa),
 	    "dma-buf size: a second export of the buffer has its size");
-	ra = rdev_of(a);
+	ra_ok = rdev_read(a, &ra, "the first buffer's descriptor");
 	(void) close(a2);
 	(void) close(a);
 	gem_close(card, ha);
@@ -712,13 +725,18 @@ test_dmabuf_size(int card, int render)
 	 */
 	b = export_dumb(card, 64, 64, &sb, &hb);
 	check(b >= 0 && sb != sa, "dma-buf size: export a 64x64 dumb buffer");
-	if (b < 0)
+	if (b < 0) {
+		if (hb != 0)
+			gem_close(card, hb);
 		return;
-	rb = rdev_of(b);
-	reused = rb == ra;
+	}
+	rb_ok = rdev_read(b, &rb, "the second buffer's descriptor");
+	reused = ra_ok && rb_ok && rb == ra;
 	check(reused, reused ? "dma-buf size: the second buffer reuses the "
-	    "first one's device number" : "dma-buf size: reuse not exercised "
-	    "(the second buffer got another device number)");
+	    "first one's device number" : (ra_ok && rb_ok) ?
+	    "dma-buf size: reuse not exercised (the second buffer got another "
+	    "device number)" : "dma-buf size: reuse not exercised (a device "
+	    "number could not be read)");
 	check(reused && seek_size_is(b, sb),
 	    "dma-buf size: the reused device number reports the new size");
 
@@ -731,7 +749,8 @@ test_dmabuf_size(int card, int render)
 	(void) close(b);
 	gem_close(card, hb);
 	c = export_dumb(card, 32, 32, &sc, &hc);
-	check(c >= 0 && rdev_of(c) != rb,
+	rc_ok = c >= 0 && rdev_read(c, &rc, "the third buffer's descriptor");
+	check(m != MAP_FAILED && rb_ok && rc_ok && rc != rb,
 	    "dma-buf size: a mapped closed dma-buf keeps its number");
 	check(c >= 0 && sc != sb && seek_size_is(c, sc),
 	    "dma-buf size: the next export, on another number, has its size");
@@ -739,34 +758,54 @@ test_dmabuf_size(int card, int render)
 		(void) munmap(m, sb);
 	if (c >= 0)
 		(void) close(c);
-	gem_close(card, hc);
+	if (hc != 0)
+		gem_close(card, hc);
 	check(sync_idle(1), "dma-buf size: the mapped buffer's file is gone");
 
-	/* Exports of three sizes in turn, on whatever numbers they get. */
+	/*
+	 * Exports of three sizes in turn. Every one must report its size and,
+	 * with nothing else open, reuse the first number; the reuse check
+	 * passes only when all 300 ran and all 300 numbers were read and
+	 * matched.
+	 */
 	ok = 1;
 	reused = 0;
 	for (i = 0; i < 300 && ok; i++) {
 		fd = export_dumb(card, dims[i % 3][0], dims[i % 3][1], &s, &h);
 		ok = fd >= 0 && seek_size_is(fd, s);
-		reused += fd >= 0 && rdev_of(fd) == ra;
+		if (fd >= 0 && ra_ok &&
+		    rdev_read(fd, &r, "a descriptor of the loop") && r == ra)
+			reused++;
 		if (fd >= 0)
 			(void) close(fd);
 		if (h != 0)
 			gem_close(card, h);
 	}
 	check(ok, "dma-buf size: 300 exports of three sizes report theirs");
-	check(reused == i,
-	    "dma-buf size: each of them reused the first number");
+	if (i != 300 || reused != 300)
+		(void) printf("  %d of 300 exports ran, %d of them reused the "
+		    "first number\n", i, reused);
+	check(i == 300 && reused == 300, i == 300 ?
+	    "dma-buf size: each of them reused the first number" :
+	    "dma-buf size: reuse in the loop not exercised (the loop ended "
+	    "early)");
 	check(sync_idle(1), "dma-buf size: every dma-buf file is gone");
 }
 
 /*
  * drm_r2_test size <card node>: the size of a dma-buf on any DRM driver's
- * card node, through that driver's own cb_ops. The node is opened as one
- * more client: CREATE_DUMB, PRIME_HANDLE_TO_FD and DESTROY_DUMB need
- * neither master nor authentication in the core (as in Linux), so an X
- * server on the same card keeps its master and its display; nothing here
- * sets a mode or flips a page. A refusal prints the errno with the FAIL.
+ * card node, through that driver's own cb_ops. CREATE_DUMB,
+ * PRIME_HANDLE_TO_FD and DESTROY_DUMB need neither master nor
+ * authentication in the core (as in Linux), and nothing here sets a mode
+ * or flips a page. Every failed call prints its errno with the FAIL.
+ *
+ * The mode is meant to run while a display server holds the card (as on
+ * the test laptop): the open is then one more client of the server's
+ * master, and the server keeps its master and its display. Opened on a
+ * primary node with no current master, the open makes this client the
+ * master, and on i915n the close of a master file then hands the display
+ * back to the console (i915n_file_close), which redraws the console when
+ * no display server runs; the checks themselves are the same.
  */
 static int
 size_check(const char *path)
@@ -774,7 +813,8 @@ size_check(const char *path)
 	struct drm_mode_destroy_dumb dd;
 	uint64_t size = 0;
 	uint32_t h;
-	int card, fd = -1, fd2 = -1;
+	off_t end;
+	int card, fd = -1, fd2 = -1, r;
 
 	card = open(path, O_RDWR | O_CLOEXEC);
 	if (card < 0)
@@ -800,20 +840,30 @@ size_check(const char *path)
 		if (fd >= 0) {
 			check(seek_size_is(fd, size), "size: SEEK_END and "
 			    "st_size are the buffer size, SEEK_SET 0 is 0");
-			check(drmPrimeHandleToFD(card, h, DRM_CLOEXEC,
-			    &fd2) == 0 && seek_size_is(fd2, size),
+			if (drmPrimeHandleToFD(card, h, DRM_CLOEXEC,
+			    &fd2) != 0) {
+				(void) printf("  PRIME_HANDLE_TO_FD "
+				    "(read-only): %s\n", strerror(errno));
+				fd2 = -1;
+			}
+			check(fd2 >= 0 && seek_size_is(fd2, size),
 			    "size: a second, read-only export has the size");
 		}
-		check(lseek(card, 0, SEEK_END) == 0,
-		    "size: SEEK_END on the card node stays 0");
+		end = lseek(card, 0, SEEK_END);
+		if (end < 0)
+			(void) printf("  lseek of the card node: %s\n",
+			    strerror(errno));
+		check(end == 0, "size: SEEK_END on the card node stays 0");
 		if (fd2 >= 0)
 			(void) close(fd2);
 		if (fd >= 0)
 			(void) close(fd);
 		(void) memset(&dd, 0, sizeof (dd));
 		dd.handle = h;
-		check(drmIoctl(card, DRM_IOCTL_MODE_DESTROY_DUMB, &dd) == 0,
-		    "size: destroy the dumb buffer");
+		r = drmIoctl(card, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
+		if (r != 0)
+			(void) printf("  DESTROY_DUMB: %s\n", strerror(errno));
+		check(r == 0, "size: destroy the dumb buffer");
 	}
 	(void) close(card);
 	(void) printf("drm_r2_test size: %d passed, %d failed\n", passes,
