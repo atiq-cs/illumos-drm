@@ -32,7 +32,8 @@
  * drm_dev_illumos_lkms_register and the event functions,
  * drm_illumos_mode_config.async_page_flip; 2.1 drm_illumos_ioctl_nonblock
  * (whether the calling thread's ioctl came through a non-blocking file;
- * layouts unchanged).
+ * layouts unchanged); 2.2 drm_prop_op (prop_op(9E) answering the Size of
+ * a dma-buf's device number; layouts unchanged).
  */
 
 #ifndef _DRM_FACADE_VERSION_H
@@ -45,7 +46,7 @@ extern "C" {
 #endif
 
 #define	DRM_FACADE_MAJOR	2
-#define	DRM_FACADE_MINOR	1
+#define	DRM_FACADE_MINOR	2
 
 /*
  * The structures whose sizes are part of the version, in the order of

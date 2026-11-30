@@ -845,6 +845,15 @@ impl<D: Driver> CharDevice for Device<D> {
         let g = self.gem.as_ref().ok_or(Errno::ENODEV)?;
         g.map_check(c, req.off, req.len, req.is_shared())
     }
+
+    fn size(&self, minor: Minor) -> Option<u64> {
+        // A dma-buf has its buffer's size (st_size, lseek SEEK_END), as on
+        // Linux; card, render and clone minors have none (noop_llseek).
+        match anon_fd::decode(minor.0) {
+            Some((index, id)) if index == self.index => self.sync.anon_size(id),
+            _ => None,
+        }
+    }
 }
 
 impl<D: Driver> Device<D> {

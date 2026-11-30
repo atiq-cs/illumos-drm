@@ -86,6 +86,8 @@ pub(crate) struct Table;
 // driver's detach(9E) before it goes; detach refuses while a file of the
 // device is open (Device::detach), and the DDI does not detach during
 // open(9E). Clone minors decode to their device's number (same_device).
+// prop_op(9E) looks up without an open file only for callers that hold the
+// node, which the DDI does not detach.
 unsafe impl CharTable for Table {
     type Device = Device<CDriver>;
 
@@ -169,6 +171,34 @@ pub unsafe extern "C" fn drm_segmap(
 ) -> c_int {
     // SAFETY: the kernel's segmap(9E) arguments.
     unsafe { table_glue::segmap::<Table>(dev, off, asp, addrp, len, prot, maxprot, flags, credp) }
+}
+
+/// `prop_op(9E)` for a DRM driver: the `Size` of a dma-buf's device number
+/// (specfs's `st_size` and `lseek(2)` `SEEK_END`), everything else from
+/// `ddi_prop_op(9F)` (illumos-ddi `table_glue::prop_op`).
+#[allow(clippy::too_many_arguments, reason = "the shape of prop_op(9E)")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drm_prop_op(
+    dev: sys::dev_t,
+    dip: sys::dev_info_t,
+    prop_op: sys::ddi_prop_op_t,
+    flags: c_int,
+    name: *mut sys::c_char,
+    valuep: sys::caddr_t,
+    lengthp: *mut c_int,
+) -> c_int {
+    // Only a dma-buf (an anonymous minor) has a size: a card, render or
+    // clone minor, DDI_DEV_T_ANY and DDI_DEV_T_NONE go to ddi_prop_op by
+    // arithmetic alone, before any device lookup; device tree snapshots
+    // ask Size of every character minor node once ddi_prop_op_size has
+    // registered it.
+    // SAFETY: plain arithmetic on a device number.
+    if drm_core::anon_fd::decode(unsafe { sys::getminor(dev) }).is_none() {
+        // SAFETY: the kernel's prop_op(9E) arguments, unchanged.
+        return unsafe { sys::ddi_prop_op(dev, dip, prop_op, flags, name, valuep, lengthp) };
+    }
+    // SAFETY: the kernel's prop_op(9E) arguments.
+    unsafe { table_glue::prop_op::<Table>(dev, dip, prop_op, flags, name, valuep, lengthp) }
 }
 
 /// `getinfo(9E)` for a DRM driver.

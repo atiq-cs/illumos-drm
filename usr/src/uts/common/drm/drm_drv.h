@@ -187,6 +187,14 @@ extern int drm_segmap(dev_t dev, off_t off, struct as *asp, caddr_t *addrp,
     off_t len, uint_t prot, uint_t maxprot, uint_t flags, cred_t *credp);
 
 /*
+ * prop_op(9E) for a DRM driver: answers the Size of a dma-buf's device
+ * number, which specfs reports as st_size and as the end of the file for
+ * lseek(2) SEEK_END; passes everything else to ddi_prop_op(9F).
+ */
+extern int drm_prop_op(dev_t dev, dev_info_t *dip, ddi_prop_op_t prop_op,
+    int flags, char *name, caddr_t valuep, int *lengthp);
+
+/*
  * getinfo(9E) for a DRM driver: maps the device numbers the core hands
  * out to the driver's instance and node.
  */
@@ -213,7 +221,7 @@ extern int drm_minor_instance(minor_t minor);
 	.cb_mmap = nodev, \
 	.cb_segmap = drm_segmap, \
 	.cb_chpoll = drm_chpoll, \
-	.cb_prop_op = ddi_prop_op, \
+	.cb_prop_op = drm_prop_op, \
 	.cb_str = NULL, \
 	.cb_flag = D_NEW | D_MP | D_64BIT | D_DEVMAP, \
 	.cb_rev = CB_REV, \

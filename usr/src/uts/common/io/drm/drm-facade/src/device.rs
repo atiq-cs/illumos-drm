@@ -435,7 +435,7 @@ pub static CB_OPS: StaticCell<dsys::cb_ops> = StaticCell::new(dsys::cb_ops {
     cb_mmap: Some(ddi::module::glue::nodev_mmap),
     cb_segmap: Some(unsafe { core::mem::transmute::<SegmapFn, _>(sys::drm_segmap as SegmapFn) }),
     cb_chpoll: Some(unsafe { core::mem::transmute::<ChpollFn, _>(sys::drm_chpoll as ChpollFn) }),
-    cb_prop_op: Some(dsys::ddi_prop_op),
+    cb_prop_op: Some(unsafe { core::mem::transmute::<PropOpFn, _>(sys::drm_prop_op as PropOpFn) }),
     cb_str: ptr::null_mut(),
     cb_flag: dsys::D_MP | dsys::D_64BIT | dsys::D_NEW | dsys::D_DEVMAP,
     cb_rev: dsys::CB_REV,
@@ -461,3 +461,12 @@ type SegmapFn = unsafe extern "C" fn(
     *mut sys::cred_t,
 ) -> c_int;
 type ChpollFn = unsafe extern "C" fn(sys::dev_t, i16, c_int, *mut i16, *mut *mut sys::pollhead) -> c_int;
+type PropOpFn = unsafe extern "C" fn(
+    sys::dev_t,
+    *mut sys::dev_info_t,
+    sys::ddi_prop_op_t,
+    c_int,
+    *mut core::ffi::c_char,
+    sys::caddr_t,
+    *mut c_int,
+) -> c_int;

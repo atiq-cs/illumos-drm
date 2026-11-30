@@ -65,7 +65,7 @@ pub const GFP_KERNEL: u32 = 1024;
 pub const GFP_NOWAIT: u32 = 0;
 pub const GFP_ATOMIC: u32 = 0;
 pub const DRM_FACADE_MAJOR: u32 = 2;
-pub const DRM_FACADE_MINOR: u32 = 1;
+pub const DRM_FACADE_MINOR: u32 = 2;
 pub const DRM_FACADE_MAX_SIZES: u32 = 64;
 pub const DRM_FACADE_KMS_DEVICE_WORDS: u32 = 1024;
 pub const DRM_FACADE_KMS_FILE_WORDS: u32 = 32;
@@ -692,6 +692,17 @@ unsafe extern "C" {
         maxprot: uint_t,
         flags: uint_t,
         credp: *mut cred_t,
+    ) -> core::ffi::c_int;
+}
+unsafe extern "C" {
+    pub fn drm_prop_op(
+        dev: dev_t,
+        dip: *mut dev_info_t,
+        prop_op: ddi_prop_op_t,
+        flags: core::ffi::c_int,
+        name: *mut core::ffi::c_char,
+        valuep: caddr_t,
+        lengthp: *mut core::ffi::c_int,
     ) -> core::ffi::c_int;
 }
 unsafe extern "C" {
