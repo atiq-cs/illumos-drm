@@ -1135,10 +1135,11 @@ anonymous minor through the kernel's `ddi_prop_op_size`, from the object
 under the anonymous-file table mutex, and passes every other request to
 `ddi_prop_op(9F)` unchanged. The card, render, sync object and sync file
 files keep size 0. A driver built against an earlier facade keeps
-`ddi_prop_op` and size 0 until it is rebuilt. `ddi_prop_op_size`
-registers the dynamic properties `Size` and `Nblocks` on the node at its
-first use; `prtconf -v` then asks `Size` of the card and render minors,
-which have none and show nothing, as before.
+`ddi_prop_op` and size 0 until it is rebuilt. The packages are versioned
+0.0.2.2, with the pairing rules of 0.0.2.1 for facade 2.1.
+`ddi_prop_op_size` registers the dynamic properties `Size` and `Nblocks`
+on the node at its first use; `prtconf -v` then asks `Size` of the card
+and render minors, which have none and show nothing, as before.
 
 specfs caches the size on the device number until a file of it closes,
 and the anonymous minor numbers are reused first fit: a buffer exported
