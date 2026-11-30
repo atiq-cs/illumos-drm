@@ -32,16 +32,16 @@ drm-uapi = { path = "usr/src/uts/common/io/drm/drm-uapi" }
 drm-core = { path = "usr/src/uts/common/io/drm/drm-core", default-features = false }
 drm-facade = { path = "usr/src/uts/common/io/drm/drm-facade" }
 drm-facade-sys = { path = "usr/src/uts/common/io/drm/drm-facade-sys" }
-# illumos-ddi at the head of its ddi/prop-op-size branch, on main e82e75d,
-# which holds the merged pull requests 4 to 9 (r3-kms-glue,
-# r2-private-fd, r4-virtio, g1-gate-pin, r5a-char-table, g7-module-busy):
+# illumos-ddi at main e394299, which holds the merged pull requests
+# 4 to 10 (r3-kms-glue, r2-private-fd, r4-virtio, g1-gate-pin,
+# r5a-char-table, g7-module-busy, prop-op-size):
 # clone opens, the devmap(9E) entry point, OwnNode, chpoll(9E), the private
 # tier for dma-bufs, sync objects and sync files, PollBox, the virtio
 # framework (feature unstable-gate-cda5b9a49f-virtio, checked at illumos
 # 7e802e88a3), the CharTable glue, the cb_ops: form of module!,
-# Driver::load and module_loaded; the branch adds table_glue::prop_op and
-# CharTable::prop_size (the size of a dma-buf). Move to main once it is merged.
-ddi = { git = "https://code.aopc.cloud/illumos/illumos-ddi.git", rev = "9ee973b81bdc11af805de32f1ff54ebf3c3b3cb9", default-features = false }
+# Driver::load, module_loaded, table_glue::prop_op and
+# CharTable::prop_size (the size of a dma-buf).
+ddi = { git = "https://code.aopc.cloud/illumos/illumos-ddi.git", rev = "e394299d39eba83fdfe1d8cf0dd3d3ae119e9ab4", default-features = false }
 serde_json = "1"
 
 # Kernel modules are linked by `ld -ztype=kmod`, not by rustc. Keep debug
