@@ -101,7 +101,7 @@ unsafe impl CharTable for Table {
         matches!((index_of(a.0), index_of(b.0)), (Some(x), Some(y)) if x == y)
     }
 
-    fn prop_size(dev: sys::dev_t, dip: sys::dev_info_t) -> Option<u64> {
+    unsafe fn prop_size(dev: sys::dev_t, dip: sys::dev_info_t) -> Option<u64> {
         // SAFETY: plain arithmetic on a device number.
         let (maj, min) = unsafe { (sys::getmajor(dev), sys::getminor(dev)) };
         let (index, _) = drm_core::anon_fd::decode(min)?;
@@ -114,7 +114,8 @@ unsafe impl CharTable for Table {
         }
         let p = DEVICES.get(i)?.load(Ordering::Acquire);
         // SAFETY: published for dip (published once registered, withdrawn by
-        // dip's detach(9E), which cannot run while the caller holds dip).
+        // dip's detach(9E)), which the caller keeps attached and held for
+        // the call (prop_size's Safety section), so its detach cannot run.
         let d = unsafe { p.as_ref() }?;
         d.dmabuf_size(Minor(min))
     }

@@ -1141,11 +1141,15 @@ facade keeps `ddi_prop_op` and size 0 until it is rebuilt. The packages
 are versioned 0.0.2.2, with the pairing rules of 0.0.2.1 for facade 2.1.
 Since `prop_op(9E)` is no longer `ddi_prop_op`, a device tree snapshot
 (`prtconf -v`) calls it for each entry of the driver property list instead
-of copying the entry; those requests are passed on. `ddi_prop_op_size`
-installs the dynamic properties `Size` and `Nblocks` on a node that has
-no dynamic list at its first use; a snapshot then asks `Size` of the
-node's character minors, card and render included, which have none and
-show nothing.
+of copying the entry. `ddi_prop_op_size` installs the dynamic properties
+`Size` and `Nblocks` on a node that has no dynamic list at its first use;
+a snapshot that captures properties, with dynamic property support on and
+a non-empty driver property list on the node, then asks `Size` of the
+node's character minors, card and render included. All of these follow
+the same rules: `Size` of a dma-buf of the node is answered, everything
+else is passed on to `ddi_prop_op`, so an ordinary property of the node
+can still answer it (the card and render minors have none, and the guest
+test showed no new property on them).
 
 specfs caches the size on the device number; every close of a file of
 it clears the cache, as do the first successful open when the cached size
