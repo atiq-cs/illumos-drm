@@ -618,6 +618,140 @@ prime_child(int sock)
 	return (failures);
 }
 
+/*
+ * The size of a dma-buf as libdrm and Mesa learn it: lseek(fd, 0, SEEK_END)
+ * and fstat's st_size give the buffer's size, as on Linux. specfs asks the
+ * driver's prop_op(9E) for it and caches the answer on the device number,
+ * so a number that a closed dma-buf gave up and a new buffer of another
+ * size got must report the new size.
+ */
+
+/* Exports a new w x h dumb buffer of card; returns its descriptor or -1. */
+static int
+export_dumb(int card, uint32_t w, uint32_t h, uint64_t *size, uint32_t *hp)
+{
+	int fd = -1;
+
+	*hp = dumb(card, w, h, size);
+	if (*hp == 0)
+		return (-1);
+	if (drmPrimeHandleToFD(card, *hp, DRM_CLOEXEC | DRM_RDWR, &fd) != 0)
+		fd = -1;
+	return (fd);
+}
+
+/* Whether SEEK_END, st_size and SEEK_SET 0 of fd agree with size. */
+static int
+seek_size_is(int fd, uint64_t size)
+{
+	struct stat st;
+	off_t end = lseek(fd, 0, SEEK_END);
+	int ok = end >= 0 && (uint64_t)end == size;
+
+	if (!ok)
+		(void) printf("  lseek(SEEK_END) = %lld, buffer size %llu\n",
+		    (long long)end, (unsigned long long)size);
+	if (fstat(fd, &st) != 0) {
+		ok = 0;
+	} else if ((uint64_t)st.st_size != size) {
+		(void) printf("  st_size = %lld\n", (long long)st.st_size);
+		ok = 0;
+	}
+	return (ok && lseek(fd, 0, SEEK_SET) == 0);
+}
+
+static dev_t
+rdev_of(int fd)
+{
+	struct stat st;
+
+	return (fstat(fd, &st) == 0 ? st.st_rdev : (dev_t)-1);
+}
+
+static void
+test_dmabuf_size(int card, int render)
+{
+	static const uint32_t dims[3][2] = { { 256, 256 }, { 64, 64 },
+	    { 32, 32 } };
+	uint64_t sa = 0, sb = 0, sc = 0, s;
+	uint32_t ha, hb, hc, h;
+	int a, a2 = -1, b, c, fd, i, ok, reused;
+	dev_t ra, rb;
+	void *m;
+
+	/* The card and render nodes have no size, as Linux's noop_llseek. */
+	check(lseek(card, 0, SEEK_END) == 0 && lseek(render, 0, SEEK_END) == 0,
+	    "dma-buf size: SEEK_END on the card and render nodes stays 0");
+
+	a = export_dumb(card, 256, 256, &sa, &ha);
+	check(a >= 0, "dma-buf size: export a 256x256 dumb buffer");
+	if (a < 0)
+		return;
+	check(seek_size_is(a, sa),
+	    "dma-buf size: SEEK_END and st_size are the buffer size, "
+	    "SEEK_SET 0 is 0");
+	check(drmPrimeHandleToFD(card, ha, 0, &a2) == 0 && seek_size_is(a2, sa),
+	    "dma-buf size: a second export of the buffer has its size");
+	ra = rdev_of(a);
+	(void) close(a2);
+	(void) close(a);
+	gem_close(card, ha);
+	check(sync_idle(1), "dma-buf size: the first buffer's file is gone");
+
+	/*
+	 * The number is reused (first fit) by the next export, of another
+	 * size. Unless it is, the case tests nothing.
+	 */
+	b = export_dumb(card, 64, 64, &sb, &hb);
+	check(b >= 0 && sb != sa, "dma-buf size: export a 64x64 dumb buffer");
+	if (b < 0)
+		return;
+	rb = rdev_of(b);
+	reused = rb == ra;
+	check(reused, reused ? "dma-buf size: the second buffer reuses the "
+	    "first one's device number" : "dma-buf size: reuse not exercised "
+	    "(the second buffer got another device number)");
+	check(reused && seek_size_is(b, sb),
+	    "dma-buf size: the reused device number reports the new size");
+
+	/*
+	 * A mapping keeps a closed dma-buf's number: the next export gets
+	 * another one, and the number is free again after munmap.
+	 */
+	m = mmap(NULL, sb, PROT_READ, MAP_SHARED, b, 0);
+	check(m != MAP_FAILED, "dma-buf size: map the second buffer");
+	(void) close(b);
+	gem_close(card, hb);
+	c = export_dumb(card, 32, 32, &sc, &hc);
+	check(c >= 0 && rdev_of(c) != rb,
+	    "dma-buf size: a mapped closed dma-buf keeps its number");
+	check(c >= 0 && sc != sb && seek_size_is(c, sc),
+	    "dma-buf size: the next export, on another number, has its size");
+	if (m != MAP_FAILED)
+		(void) munmap(m, sb);
+	if (c >= 0)
+		(void) close(c);
+	gem_close(card, hc);
+	check(sync_idle(1), "dma-buf size: the mapped buffer's file is gone");
+
+	/* Exports of three sizes in turn, on whatever numbers they get. */
+	ok = 1;
+	reused = 0;
+	for (i = 0; i < 300 && ok; i++) {
+		fd = export_dumb(card, dims[i % 3][0], dims[i % 3][1], &s, &h);
+		ok = fd >= 0 && seek_size_is(fd, s);
+		reused += fd >= 0 && rdev_of(fd) == ra;
+		if (fd >= 0)
+			(void) close(fd);
+		if (h != 0)
+			gem_close(card, h);
+	}
+	check(ok, "dma-buf size: 300 exports of three sizes report theirs");
+	check(reused == i,
+	    "dma-buf size: each of them reused the first number");
+	check(sync_idle(1), "dma-buf size: every dma-buf file is gone");
+}
+
 static void
 test_prime(int card, int render)
 {
@@ -754,6 +888,7 @@ test_prime(int card, int render)
 	if (m != MAP_FAILED)
 		(void) munmap(m, size);
 	check(sync_idle(1), "PRIME: every dma-buf and anonymous file is gone");
+	test_dmabuf_size(card, render);
 }
 
 /* ------------------------------------------------------------------ */
