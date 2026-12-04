@@ -517,6 +517,17 @@ mod imp {
             self.table.lock().get(id).map(AnonObj::clone_ref)
         }
 
+        /// The size in bytes of the dma-buf of anonymous minor `id`, `None`
+        /// for any other minor. Read under the table mutex without taking a
+        /// reference: `prop_op(9E)` asks from specfs with a snode mutex
+        /// held, where dropping the last reference must not happen.
+        pub(crate) fn dmabuf_size(&self, id: u32) -> Option<u64> {
+            match self.table.lock().get(id) {
+                Some(AnonObj::DmaBuf(g)) => Some(g.size() as u64),
+                _ => None,
+            }
+        }
+
         /// Drops every entry (detach, after every file has closed: nothing
         /// is left then; this only guards against a leak).
         pub(crate) fn clear(&self, stats: &SyncStats, ctx: &Sleepable) {

@@ -235,6 +235,12 @@ impl<O: GemObject> SyncCore<O> {
         self.publish();
     }
 
+    /// The size of anonymous minor `id` for specfs (`Device::dmabuf_size`):
+    /// a dma-buf's size, `None` for a sync object or sync file.
+    pub(crate) fn anon_size(&self, id: u32) -> Option<u64> {
+        self.anon.dmabuf_size(id)
+    }
+
     /// `chpoll(9E)` of anonymous minor `id`: a sync file is readable once
     /// its fence has signalled; a sync object file is always ready (it has
     /// no poll semantics, as on Linux). Polling a dma-buf (implicit
