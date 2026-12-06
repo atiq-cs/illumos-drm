@@ -111,7 +111,7 @@ function operator(w,    l) {
 }
 
 # expr: term, then any number of OR term; term: an identifier or a
-# parenthesised expr. Reads TOK[POS..NTOK]; sets HASMIT for an identifier
+# parenthesised expr. An identifier may carry a WITH exception. Reads TOK[POS..NTOK]; sets HASMIT for an identifier
 # that is exactly MIT; returns 0 on a parse error. A parenthesis deeper
 # than MAXDEPTH is a parse error, so the two functions never recurse
 # deeper than that on any input.
@@ -144,24 +144,25 @@ function p_term(    w, ok) {
 	}
 	if (operator(w) != "" || w !~ /^[A-Za-z0-9.+-]+$/)
 		return 0
-	if (w == "MIT")
-		HASMIT = 1
 	POS++
+	if (POS <= NTOK && operator(TOK[POS]) == "WITH") {
+		POS++
+		if (POS > NTOK || operator(TOK[POS]) != "" ||
+			TOK[POS] !~ /^[A-Za-z0-9.+-]+$/)
+			return 0
+		POS++
+	} else if (w == "MIT") {
+		HASMIT = 1
+	}
 	return 1
 }
 
-# Accepted: the expression has no AND and no WITH, parses, and one of its
-# identifiers is MIT.
-function spdx_ok(e,    k, op) {
+# Require a complete OR expression with a bare MIT alternative.
+function spdx_ok(e) {
 	gsub(/\(/, " ( ", e)
 	gsub(/\)/, " ) ", e)
 	gsub(WSANY, " ", e)
 	NTOK = split(e, TOK, " ")
-	for (k = 1; k <= NTOK; k++) {
-		op = operator(TOK[k])
-		if (op == "AND" || op == "WITH")
-			return 0
-	}
 	POS = 1
 	DEPTH = 0
 	HASMIT = 0
