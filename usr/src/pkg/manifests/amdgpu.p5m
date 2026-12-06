@@ -15,7 +15,7 @@
 # licence, usr/src/data/firmware/README.md), required below without a
 # version: it is versioned by its linux-firmware date, not by this set.
 #
-set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu@0.0.2.2,5.11-2026.0.0.0
+set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu@0.0.2.3,5.11-2026.0.0.0
 set name=pkg.summary value="AMD GPU driver from Linux amdgpu (bring-up)"
 set name=pkg.description value="amdgpu, the amdgpu driver of Linux v7.2 built for the illumos-drm DRM core and its Linux compatibility layer, for bring-up tests on Southern Islands GPUs (Tahiti). Untested. The Tahiti firmware is in driver/graphics/amdgpu-firmware. Ships no PCI aliases."
 set name=info.classification value=org.opensolaris.category.2008:Drivers/Display
@@ -36,13 +36,13 @@ file usr/src/uts/intel/io/amdgpu/amdgpu.conf path=kernel/drv/amdgpu.conf owner=r
 # never match. type=ddi_display:drm keeps it to DRM minor nodes.
 driver name=amdgpu perms="* 0666 root sys" perms="gfx* 0600 root sys" \
     devlink=type=ddi_display:drm;name=display\tdri/\M0
-depend fmri=pkg:/driver/graphics/drm-core@0.0.2.2 type=require
-depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.2 type=require
-depend fmri=pkg:/driver/graphics/drm-helpers@0.0.2.2 type=require
-depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.2 type=require
-depend fmri=pkg:/driver/graphics/drmadm@0.0.2.2 type=require
+depend fmri=pkg:/driver/graphics/drm-core@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/drm-helpers@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/drmadm@0.0.2.3 type=require
 depend fmri=pkg:/driver/graphics/amdgpu-firmware type=require
-depend fmri=pkg:/driver/graphics/drm-core@0.0.2.2 type=incorporate
-depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.2 type=incorporate
-depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.2 type=incorporate
+depend fmri=pkg:/driver/graphics/drm-core@0.0.2.3 type=incorporate
+depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.3 type=incorporate
+depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.3 type=incorporate
 license LICENSE.amdgpu license=MIT-amdgpu
