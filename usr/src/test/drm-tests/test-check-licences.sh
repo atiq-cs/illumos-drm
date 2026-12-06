@@ -53,6 +53,8 @@ printf '/* SPDX-License-Identifier: (GPL-2.0 OR MIT) */\n' > "$t/paren.h"
 printf '// SPDX-License-Identifier: GPL-2.0-only\n' > "$t/gpl-only.c"
 printf '/* SPDX-License-Identifier: GPL-2.0 AND MIT */\n' > "$t/and.c"
 printf '/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */\n' > "$t/with.h"
+printf "// SPDX-License-Identifier: (GPL-2.0 WITH Linux-syscall-note) OR MIT\n" > "$t/with-or-mit.h"
+printf "// SPDX-License-Identifier: GPL-2.0 WITH OR MIT\n" > "$t/with-missing-exception.h"
 printf '/* SPDX-License-Identifier: MIT*/\n' > "$t/closed.c"
 printf '/* SPDX-License-Identifier:  GPL-2.0 \t*/  \n' > "$t/closed-gpl.c"
 printf '/*\n * Copyright\n *\n * %s\n */\n' "$MIT_NOTICE" > "$t/notice-mit.c"
@@ -216,6 +218,8 @@ one paren.h 0 ''
 one gpl-only.c 1 "SPDX 'GPL-2.0-only' is not MIT-compatible"
 one and.c 1 "SPDX 'GPL-2.0 AND MIT' is not MIT-compatible"
 one with.h 1 "SPDX 'GPL-2.0 WITH Linux-syscall-note' is not MIT-compatible"
+one with-or-mit.h 0 ''
+one with-missing-exception.h 1 "SPDX 'GPL-2.0 WITH OR MIT' is not MIT-compatible"
 one closed.c 0 ''
 one closed-gpl.c 1 "SPDX 'GPL-2.0' is not MIT-compatible"
 one notice-mit.c 0 ''

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright 2026 The illumos-drm authors
+#
+# Source of the amdgpu firmware of driver/graphics/amdgpu-firmware: the
+# single record of the linux-firmware commit and the SHA-256 of every
+# file. usr/src/tools/build/fetch-amdgpu-firmware.sh fetches the
+# firmware lines into this directory, usr/src/tools/build/stage.sh
+# checks the fetched files against them, and usr/src/data/firmware/README.md
+# refers here. The firmware itself is never committed.
+#
+# Fields are separated by blanks; lines starting with # are comments.
+#   commit   <linux-firmware commit>
+#   licence  <sha256> <path at that commit>   (committed as ../LICENSE.amdgpu)
+#   firmware <sha256> <path at that commit>   (fetched as ./<basename>)
+#
+commit 16a7a3f83c2f83239b0395faac8da4acbbbb0ffe
+licence 572872598565dc3513470de971a32bf9db301f47afeef3636345eadae33b2eee LICENSES/LICENSE.amdgpu
+firmware 04027c3a7c875aaf581ca438ae5ff93ec90002e0e057dc107e7b47048331ee3c amdgpu/tahiti_ce.bin
+firmware d33b357cce7af8eabea0fa22197131e7a337fd4201a8cff96ad288cd882af533 amdgpu/tahiti_mc.bin
+firmware 87617358bb876187786c422c3456fef1d072e6532382ecace0847259045131cb amdgpu/tahiti_me.bin
+firmware aabdb871219fe135cb125c4e38adababdd27a02519324f5534abc00f46b24b5b amdgpu/tahiti_pfp.bin
+firmware 46da3468097bb48a24ba47d0cc883695752d8e4f1d333c8a8bdb6e339894bac3 amdgpu/tahiti_rlc.bin
+firmware 6fa1ebd7df9eabfe5764e3f4f1791bfb87a0c9ba970698680bf276b71e5cfa51 amdgpu/tahiti_smc.bin
+firmware d10f2a580ad40f44aa5c76c41e9cc3639d2d96f940a57c45e2af1bd7a67c1e7f amdgpu/tahiti_uvd.bin
+firmware 7afc816dd95c5d88345e870ca6ebf58550ecc49f74fd56c081ec2c1863fd0200 amdgpu/vce_1_0_0.bin

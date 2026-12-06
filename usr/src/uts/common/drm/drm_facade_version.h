@@ -46,7 +46,7 @@ extern "C" {
 #endif
 
 #define	DRM_FACADE_MAJOR	2
-#define	DRM_FACADE_MINOR	2
+#define	DRM_FACADE_MINOR	3
 
 /*
  * The structures whose sizes are part of the version, in the order of

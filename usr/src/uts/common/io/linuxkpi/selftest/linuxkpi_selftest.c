@@ -477,10 +477,14 @@ test_drm_device(struct pci_dev *pdev)
 	obj = kzalloc(sizeof (*obj), GFP_KERNEL);
 	if (obj != NULL) {
 		obj->funcs = &st_obj_funcs;
+		int ret = drm_gem_private_object_init(&st->drm, obj, PAGE_SIZE);
+
 		CHECK("GEM object before drm_dev_register",
-		    drm_gem_private_object_init(&st->drm, obj, PAGE_SIZE) == 0 &&
-		    obj->dev == &st->drm);
-		st->obj = obj;
+		    ret == 0 && obj->dev == &st->drm);
+		if (ret == 0)
+			st->obj = obj;
+		else
+			kfree(obj);
 	}
 	CHECK("drm_dev_register", drm_dev_register(&st->drm, 0) == 0 &&
 	    st->drm.primary != NULL && st->drm.primary->kdev == &pdev->dev);

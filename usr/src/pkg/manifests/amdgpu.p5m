@@ -1,0 +1,48 @@
+#
+# SPDX-License-Identifier: MIT
+# Copyright 2026 The illumos-drm authors
+#
+# amdgpu, AMD's GPU driver of Linux v7.2 built for the illumos-drm DRM
+# core (usr/src/uts/intel/io/amdgpu). Bring-up package for the first tests on Southern
+# Islands (FirePro D500, Tahiti): it ships no PCI aliases, so installing
+# it never binds a GPU; a test binds one device by its subsystem-specific
+# compatible name (update_drv -a -i '"pci1002,679e.106b.126"' amdgpu).
+# Built and published by the gate (dmake install; dmake package): the
+# licence file LICENSE.amdgpu is written by
+# usr/src/uts/intel/io/i915n/gen-license.sh (MODULE=amdgpu) from the
+# module's linux-inputs.txt. The firmware is the separate package
+# driver/graphics/amdgpu-firmware (unmodified AMD microcode with its own
+# licence, usr/src/data/firmware/README.md), required below without a
+# version: it is versioned by its linux-firmware date, not by this set.
+#
+set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu@0.0.2.3,5.11-2026.0.0.0
+set name=pkg.summary value="AMD GPU driver from Linux amdgpu (bring-up)"
+set name=pkg.description value="amdgpu, the amdgpu driver of Linux v7.2 built for the illumos-drm DRM core and its Linux compatibility layer, for bring-up tests on Southern Islands GPUs (Tahiti). Untested. The Tahiti firmware is in driver/graphics/amdgpu-firmware. Ships no PCI aliases."
+set name=info.classification value=org.opensolaris.category.2008:Drivers/Display
+set name=info.source-url value=https://code.aopc.cloud/illumos/illumos-drm
+set name=variant.arch value=i386
+set name=org.opensolaris.consolidation value=userland
+dir  path=kernel owner=root group=sys mode=0755
+dir  path=kernel/drv owner=root group=sys mode=0755
+dir  path=kernel/drv/amd64 owner=root group=sys mode=0755
+file path=kernel/drv/amd64/amdgpu owner=root group=sys mode=0755 reboot-needed=true
+# ddi-no-autodetach=1: nothing may open a GPU (a compute GPU never is), and
+# illumos detaches idle instances during boot; amdgpu's teardown is not safe
+# to run then (on the Mac Pro it switches the machine off).
+file usr/src/uts/intel/io/amdgpu/amdgpu.conf path=kernel/drv/amdgpu.conf owner=root group=sys mode=0644 preserve=true reboot-needed=true
+# As i915n: the DRM minors are 0666, the console minor gfx0 0600.
+# devlink.tab's name= is the device node's name (devfsadm.c, di_node_name()),
+# which is "display" for a VGA-class GPU, not the driver's: name=amdgpu would
+# never match. type=ddi_display:drm keeps it to DRM minor nodes.
+driver name=amdgpu perms="* 0666 root sys" perms="gfx* 0600 root sys" \
+    devlink=type=ddi_display:drm;name=display\tdri/\M0
+depend fmri=pkg:/driver/graphics/drm-core@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/drm-helpers@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/drmadm@0.0.2.3 type=require
+depend fmri=pkg:/driver/graphics/amdgpu-firmware type=require
+depend fmri=pkg:/driver/graphics/drm-core@0.0.2.3 type=incorporate
+depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.3 type=incorporate
+depend fmri=pkg:/driver/graphics/drm-kms@0.0.2.3 type=incorporate
+license LICENSE.amdgpu license=MIT-amdgpu

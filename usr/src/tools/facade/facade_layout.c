@@ -220,6 +220,9 @@ facade_layout(void)
 	OFF("dma_buf_attachment", struct dma_buf_attachment, dev);
 	OFF("dma_buf_attachment", struct dma_buf_attachment, node);
 	OFF("dma_buf_attachment", struct dma_buf_attachment, priv);
+	SZ("drm_illumos_prime_export_funcs", struct drm_illumos_prime_export_funcs);
+	OFF("drm_illumos_prime_export_funcs", struct drm_illumos_prime_export_funcs, pin);
+	OFF("drm_illumos_prime_export_funcs", struct drm_illumos_prime_export_funcs, unpin);
 	SZ("va_format", struct va_format);
 	OFF("va_format", struct va_format, fmt);
 	OFF("va_format", struct va_format, va);

@@ -207,6 +207,38 @@ impl Resv {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Linux's `dma_resv_replace_fences`: every fence of `context` becomes
+    /// `fence` with `usage` (amdgpu swaps its eviction and VM fences this
+    /// way). The calling thread holds the lock as
+    /// [`WwMutex::lock_raw`](crate::wwmutex::WwMutex::lock_raw) takes it
+    /// (`EINVAL` otherwise), so the list changes only here meanwhile. The
+    /// replaced references are dropped after the list's lock.
+    pub fn replace_fences_raw(&self, context: u64, fence: &Fence, usage: Usage, ctx: &Sleepable) -> Result<(), Errno> {
+        if !self.lock.held_raw_by_current() {
+            return Err(Errno::EINVAL);
+        }
+        let n = self.fences.lock().iter().filter(|(f, _)| f.context() == context).count();
+        if n == 0 {
+            return Ok(());
+        }
+        let mut old = KVec::new();
+        old.reserve(n, ctx)?;
+        {
+            let mut l = self.fences.lock();
+            for e in l.iter_mut() {
+                if e.0.context() == context {
+                    let (prev, _) = core::mem::replace(e, (fence.clone(), usage));
+                    // Room for n was reserved and only this thread changes
+                    // the list: push does not allocate.
+                    let _ = old.push(prev, ctx);
+                }
+            }
+        }
+        // A final reference parks on its fence domain for publication.
+        drain(old).for_each(drop);
+        Ok(())
+    }
 }
 
 impl Default for Resv {
@@ -237,6 +269,32 @@ mod tests {
     fn sleep() -> Sleepable {
         // SAFETY: host test threads may block.
         unsafe { Sleepable::assume() }
+    }
+
+    #[test]
+    fn retained_reservation_keeps_its_lock_and_fences_until_final_put() {
+        let ctx = sleep();
+        let domain = FenceDomain::new_test(&ctx);
+        let core_ref = KArc::new(Resv::new(), &ctx).unwrap();
+        let driver_ref = KArc::into_raw(KArc::clone(&core_ref));
+        let fence = Fence::new(&domain, domain.alloc_contexts(1), 1, &ctx).unwrap();
+        let guard = core_ref.lock().lock_plain(&ctx);
+        core_ref.add_fence(&guard, fence.clone(), Usage::Write, &ctx).unwrap();
+        // SAFETY: the transferred driver reference remains live.
+        let reservation = unsafe { driver_ref.as_ref() };
+        assert!(!reservation.lock().try_lock_raw());
+        drop(guard);
+        drop(core_ref);
+        assert!(reservation.lock().try_lock_raw());
+        reservation.lock().unlock_raw().unwrap();
+        assert!(!reservation.test_signaled(Usage::Write));
+        fence.signal(Ctx::Sleep(&ctx));
+        assert!(reservation.test_signaled(Usage::Write));
+        drop(fence);
+        // SAFETY: consume the one reference transferred above.
+        drop(unsafe { KArc::from_raw(driver_ref) });
+        domain.drain(&ctx);
+        assert_eq!(domain.stats.live(), [0; 8]);
     }
 
     #[test]

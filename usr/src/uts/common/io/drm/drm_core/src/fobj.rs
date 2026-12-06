@@ -26,6 +26,7 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use ddi::sys;
 use ddi::{Errno, Sleepable};
 use drm_core::gem::{Fault, GemObject, GemRef, Mapping, SysMem, UmemCookie};
+use drm_core::karc::KArc;
 use drm_core::ksync::KMutex;
 use drm_core::kvec::KVec;
 use drm_core::minor::CloneId;
@@ -181,6 +182,17 @@ impl FObj {
         self.bytes.fetch_add(b, Ordering::Relaxed);
         self.segments.fetch_add(s, Ordering::Relaxed);
         Ok(l.len() - 1)
+    }
+
+    /// The kernel address of the object's memory if the core allocated it
+    /// as one piece (one backing covering the object), for a PRIME import.
+    /// The memory lives as long as the object.
+    pub(crate) fn kernel_memory(&self) -> Option<NonNull<u8>> {
+        let l = self.mem.lock();
+        match &l[..] {
+            [m] if m.size() >= self.size => Some(m.kernel_ptr()),
+            _ => None,
+        }
     }
 
     /// Runs `f` on backing `i`.
@@ -414,12 +426,17 @@ pub(crate) unsafe fn init_public(obj: *mut f::drm_gem_object, core: &DevCore, r:
         // driver's storage held before (recycled, not zeroed): the
         // layer's unlock would follow a stale record.
         (*obj)._resv.lock.ctx = ptr::null_mut();
-        (*obj)._resv.__core[0] = r.resv() as *const _ as u64;
+        let (reservation, tag) = if let Some(resv) = r.share_resv() {
+            (KArc::into_raw(resv).as_ptr() as *const _, crate::MAGIC_RESV_SHARED)
+        } else {
+            (r.resv() as *const _, crate::MAGIC_RESV_GEM)
+        };
+        (*obj)._resv.__core[0] = reservation as u64;
         // Bound to the structure's address (as `__core` with MAGIC_GEM): a
         // byte copy of the object (TTM's ghost objects) does not carry a
         // valid pair, so its dma_resv_init() gives it a reservation of its
         // own instead of sharing this one.
-        (*obj)._resv.__core[1] = (*obj)._resv.__core[0] ^ crate::MAGIC_RESV_GEM ^ (ptr::addr_of!((*obj)._resv) as u64);
+        (*obj)._resv.__core[1] = (*obj)._resv.__core[0] ^ tag ^ (ptr::addr_of!((*obj)._resv) as u64);
         let l = ptr::addr_of_mut!((*obj).gpuva.list);
         (*l).next = l;
         (*l).prev = l;
