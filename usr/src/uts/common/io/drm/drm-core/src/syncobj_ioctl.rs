@@ -396,7 +396,7 @@ impl<O: GemObject> SyncCore<O> {
 /// `drm_syncobj_get_handle` and `drm_syncobj_get_fd`). A sync object whose
 /// fence domain has another interrupt priority is `ENOTSUP`: the locks
 /// that wait on it are created with this device's (as
-/// [`SyncCore::lookup`] refuses such imports).
+/// `SyncCore::lookup` refuses such imports).
 impl<O: GemObject> SyncCore<O> {
     /// Gives file `c` a new handle for `s` (Linux's
     /// `drm_syncobj_get_handle`); the caller keeps its own reference.
