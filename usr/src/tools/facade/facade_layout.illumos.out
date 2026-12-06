@@ -191,6 +191,9 @@ offset dma_buf_attachment.dmabuf 0
 offset dma_buf_attachment.dev 8
 offset dma_buf_attachment.node 16
 offset dma_buf_attachment.priv 32
+size drm_illumos_prime_export_funcs 16
+offset drm_illumos_prime_export_funcs.pin 0
+offset drm_illumos_prime_export_funcs.unpin 8
 size va_format 16
 offset va_format.fmt 0
 offset va_format.va 8
