@@ -268,7 +268,7 @@ pub unsafe extern "C" fn dma_resv_fini(obj: *mut f::dma_resv) {
     }
 }
 
-/// Facade 2.1: Linux's `dma_resv_replace_fences`, for the LinuxKPI layer.
+/// Facade 2.3: Linux's `dma_resv_replace_fences`, for the LinuxKPI layer.
 /// The calling thread holds `obj` (dma_resv_lock); 0, or `-EINVAL` (not
 /// held, no reservation or fence, bad usage), `-ENOMEM`.
 #[unsafe(no_mangle)]
@@ -288,7 +288,7 @@ pub unsafe extern "C" fn drm_illumos_resv_replace_fences(
         Some(u) => r.replace_fences_raw(context, &fc, u, &ctx),
         None => Err(Errno::EINVAL),
     };
-    fc.put(Ctx::Sleep(&ctx));
+    fc.put_parked();
     match ret {
         Ok(()) => 0,
         Err(e) => neg(e),
