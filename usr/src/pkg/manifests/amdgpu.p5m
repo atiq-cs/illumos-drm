@@ -3,10 +3,11 @@
 # Copyright 2026 The illumos-drm authors
 #
 # amdgpu, AMD's GPU driver of Linux v7.2 built for the illumos-drm DRM
-# core (usr/src/uts/intel/io/amdgpu). Bring-up package for the first tests on Southern
-# Islands (FirePro D500, Tahiti): it ships no PCI aliases, so installing
-# it never binds a GPU; a test binds one device by its subsystem-specific
-# compatible name (update_drv -a -i '"pci1002,679e.106b.126"' amdgpu).
+# core (usr/src/uts/intel/io/amdgpu), with Display Core. It binds
+# Polaris 11 (pciex1002,67ef: MacBook Pro 15-inch 2017), tested there with
+# DC on DCE 11.2. Southern Islands tests (FirePro D500, Tahiti) still bind
+# one device by its subsystem-specific compatible name
+# (update_drv -a -i '"pci1002,679e.106b.126"' amdgpu).
 # Built and published by the gate (dmake install; dmake package): the
 # licence file LICENSE.amdgpu is written by
 # usr/src/uts/intel/io/i915n/gen-license.sh (MODULE=amdgpu) from the
@@ -17,7 +18,7 @@
 #
 set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu@0.0.2.3,5.11-2026.0.0.0
 set name=pkg.summary value="AMD GPU driver from Linux amdgpu (bring-up)"
-set name=pkg.description value="amdgpu, the amdgpu driver of Linux v7.2 built for the illumos-drm DRM core and its Linux compatibility layer, for bring-up tests on Southern Islands GPUs (Tahiti). Untested. The Tahiti firmware is in driver/graphics/amdgpu-firmware. Ships no PCI aliases."
+set name=pkg.description value="amdgpu, the amdgpu driver of Linux v7.2 built for the illumos-drm DRM core and its Linux compatibility layer, with Display Core (DCE 11.2), for Polaris 11 (MacBook Pro 15-inch 2017, Radeon Pro 555/560, PCI 1002,67ef; tested) and bring-up tests on Southern Islands GPUs (Tahiti). The firmware is in driver/graphics/amdgpu-firmware. Binds pciex1002,67ef only."
 set name=info.classification value=org.opensolaris.category.2008:Drivers/Display
 set name=info.source-url value=https://code.aopc.cloud/illumos/illumos-drm
 set name=variant.arch value=i386
@@ -30,11 +31,16 @@ file path=kernel/drv/amd64/amdgpu owner=root group=sys mode=0755 reboot-needed=t
 # illumos detaches idle instances during boot; amdgpu's teardown is not safe
 # to run then (on the Mac Pro it switches the machine off).
 file usr/src/uts/intel/io/amdgpu/amdgpu.conf path=kernel/drv/amdgpu.conf owner=root group=sys mode=0644 preserve=true reboot-needed=true
+# /etc/system.d: the module settings tested on Polaris 11 (runtime PM and
+# ASPM off); with them in the package, binding needs nothing by hand.
+dir  path=etc/system.d owner=root group=sys mode=0755
+file usr/src/uts/intel/io/amdgpu/amdgpu.system path=etc/system.d/driver:graphics:amdgpu owner=root group=sys mode=0644 preserve=true reboot-needed=true
 # As i915n: the DRM minors are 0666, the console minor gfx0 0600.
 # devlink.tab's name= is the device node's name (devfsadm.c, di_node_name()),
 # which is "display" for a VGA-class GPU, not the driver's: name=amdgpu would
 # never match. type=ddi_display:drm keeps it to DRM minor nodes.
-driver name=amdgpu perms="* 0666 root sys" perms="gfx* 0600 root sys" \
+driver name=amdgpu alias=pciex1002,67ef perms="* 0666 root sys" \
+    perms="gfx* 0600 root sys" \
     devlink=type=ddi_display:drm;name=display\tdri/\M0
 depend fmri=pkg:/driver/graphics/drm-core@0.0.2.3 type=require
 depend fmri=pkg:/driver/graphics/linuxkpi@0.0.2.3 type=require
