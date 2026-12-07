@@ -19,14 +19,14 @@ retains its INIT power reference if firmware cannot be loaded. Kernel runtime
 PM remains constrained by the illumos shim; firmware presence is not evidence
 of suspend or runtime power-saving support.
 
-# AMD GPU firmware (amdgpu, Tahiti)
+# AMD GPU firmware (amdgpu, Tahiti and Polaris 11)
 
 Unmodified binaries from linux-firmware commit
 16a7a3f83c2f83239b0395faac8da4acbbbb0ffe (2026-11-24), under their own
 names in `amdgpu/`:
 https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/amdgpu?id=16a7a3f83c2f83239b0395faac8da4acbbbb0ffe
 
-That commit's WHENCE lists all eight files in its section
+That commit's WHENCE lists all 29 files in its section
 `Driver: amdgpu - AMD Radeon`, whose licence line is
 `Licence: Redistributable. See LICENSE.amdgpu for details.`, followed by
 `SPDX-License-Identifier: LicenseRef-LICENSE.amdgpu`; the licence is
@@ -76,6 +76,12 @@ amdgpu requests these for Tahiti: gfx_v6_0 (pfp, me, ce, rlc), gmc_v6_0
 (mc), si_dpm (smc; Tahiti has no _k_smc variant), UVD 3.1 (uvd), VCE 1.0
 (vce_1_0_0.bin, the one VCE 1 image amdgpu requests for Tahiti, Pitcairn
 and Verde).
+
+For Polaris 11 (Display Core, DCE 11.2) it requests gfx_v8_0 (ce, me,
+pfp, mec, mec2, each also as the _2 image it tries first, and rlc),
+gmc_v8_0 (mc, or k_mc on the boards that need it), smu7 (smc, smc_sk,
+k_smc or k2_smc, by board), sdma_v3_0 (sdma, sdma1), UVD 6.3 (uvd) and
+VCE 3.4 (vce): the 21 polaris11_ files.
 
 Earlier this section gave a Debian firmware-amd-graphics package (and
 linux-firmware master for vce_1_0_0.bin) as the source, and LICENSE.amdgpu

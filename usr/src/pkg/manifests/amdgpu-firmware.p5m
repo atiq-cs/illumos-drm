@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright 2026 The illumos-drm authors
 #
-# Unmodified AMD GPU firmware for amdgpu on Southern Islands (Tahiti), from
+# Unmodified AMD GPU firmware for amdgpu on Southern Islands (Tahiti) and
+# Polaris 11, from
 # linux-firmware commit 16a7a3f83c2f83239b0395faac8da4acbbbb0ffe
 # (2026-11-24; WHENCE section "Driver: amdgpu - AMD Radeon", licence
 # LICENSES/LICENSE.amdgpu). The component version is that commit's date;
@@ -16,8 +17,8 @@
 # were staged (usr/src/data/firmware/README.md).
 #
 set name=pkg.fmri value=pkg://illumos-drm/driver/graphics/amdgpu-firmware@20261124,5.11-2026.0.0.0
-set name=pkg.summary value="AMD GPU firmware for amdgpu (Tahiti)"
-set name=pkg.description value="Unmodified AMD firmware from linux-firmware commit 16a7a3f83c2f83239b0395faac8da4acbbbb0ffe for the amdgpu driver on Southern Islands GPUs (Tahiti): graphics (ce, me, pfp, rlc), memory controller (mc), power management (smc), UVD and VCE 1.0. Redistributable in binary form under AMD's licence."
+set name=pkg.summary value="AMD GPU firmware for amdgpu (Tahiti, Polaris 11)"
+set name=pkg.description value="Unmodified AMD firmware from linux-firmware commit 16a7a3f83c2f83239b0395faac8da4acbbbb0ffe for the amdgpu driver on Southern Islands GPUs (Tahiti): graphics (ce, me, pfp, rlc), memory controller (mc), power management (smc), UVD and VCE 1.0; and on Polaris 11: graphics (ce, me, pfp, mec, mec2, rlc), memory controller (mc, k_mc), power management (smc, smc_sk, k_smc, k2_smc), SDMA, UVD and VCE. Redistributable in binary form under AMD's licence."
 set name=info.classification value=org.opensolaris.category.2008:Drivers/Display
 set name=info.source-url value=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/amdgpu?id=16a7a3f83c2f83239b0395faac8da4acbbbb0ffe
 set name=variant.arch value=i386
@@ -33,4 +34,25 @@ file usr/src/data/firmware/amdgpu/tahiti_rlc.bin path=kernel/firmware/amdgpu/tah
 file usr/src/data/firmware/amdgpu/tahiti_smc.bin path=kernel/firmware/amdgpu/tahiti_smc.bin owner=root group=sys mode=0444 reboot-needed=true
 file usr/src/data/firmware/amdgpu/tahiti_uvd.bin path=kernel/firmware/amdgpu/tahiti_uvd.bin owner=root group=sys mode=0444 reboot-needed=true
 file usr/src/data/firmware/amdgpu/vce_1_0_0.bin path=kernel/firmware/amdgpu/vce_1_0_0.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_ce.bin path=kernel/firmware/amdgpu/polaris11_ce.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_ce_2.bin path=kernel/firmware/amdgpu/polaris11_ce_2.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_me.bin path=kernel/firmware/amdgpu/polaris11_me.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_me_2.bin path=kernel/firmware/amdgpu/polaris11_me_2.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_pfp.bin path=kernel/firmware/amdgpu/polaris11_pfp.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_pfp_2.bin path=kernel/firmware/amdgpu/polaris11_pfp_2.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_mec.bin path=kernel/firmware/amdgpu/polaris11_mec.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_mec_2.bin path=kernel/firmware/amdgpu/polaris11_mec_2.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_mec2.bin path=kernel/firmware/amdgpu/polaris11_mec2.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_mec2_2.bin path=kernel/firmware/amdgpu/polaris11_mec2_2.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_rlc.bin path=kernel/firmware/amdgpu/polaris11_rlc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_mc.bin path=kernel/firmware/amdgpu/polaris11_mc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_k_mc.bin path=kernel/firmware/amdgpu/polaris11_k_mc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_smc.bin path=kernel/firmware/amdgpu/polaris11_smc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_smc_sk.bin path=kernel/firmware/amdgpu/polaris11_smc_sk.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_k_smc.bin path=kernel/firmware/amdgpu/polaris11_k_smc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_k2_smc.bin path=kernel/firmware/amdgpu/polaris11_k2_smc.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_sdma.bin path=kernel/firmware/amdgpu/polaris11_sdma.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_sdma1.bin path=kernel/firmware/amdgpu/polaris11_sdma1.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_uvd.bin path=kernel/firmware/amdgpu/polaris11_uvd.bin owner=root group=sys mode=0444 reboot-needed=true
+file usr/src/data/firmware/amdgpu/polaris11_vce.bin path=kernel/firmware/amdgpu/polaris11_vce.bin owner=root group=sys mode=0444 reboot-needed=true
 license usr/src/data/firmware/LICENSE.amdgpu license=AMD-firmware
