@@ -35,9 +35,20 @@
 # accepted "GPL-2.0 and MIT", "GPL-2.0 MIT" and an MIT tag followed by a
 # GPL tag on a later line.
 #
+# A recorded exception is a file the project decided to carry although
+# it states no licence, pinned below to the SHA-256 of the exact bytes
+# that were reviewed and recorded with its reason in
+# usr/src/contrib/linux/README. Those bytes pass without the checks
+# above; any other bytes at that path are refused, with their SHA-256,
+# until they are reviewed again.
+#
 # POSIX awk in the C locale, byte by byte. nawk is used where it exists,
 # since on illumos /usr/bin/awk may be the old awk (oawk), which has no
 # functions or ENVIRON.
+
+# Recorded exceptions: a tree-relative path and the SHA-256 of the
+# reviewed bytes per line.
+EXCEPTIONS='drivers/gpu/drm/amd/display/modules/inc/mod_power.h 4f5f293c1730c3f98d5bc4923c464c5559de9b5b5df0d49c4b0e2a256cce3f03'
 
 if [ "$#" -lt 2 ]; then
 	echo "usage: check-licences.sh <linux tree> <file of tree-relative paths>" >&2
@@ -422,9 +433,20 @@ BEGIN {
 			print "check-licences: " n " files, " bad " refused"
 			exit bad ? 1 : 0
 		}
-		if (kind != "f" && kind != "u")
+		if (kind != "f" && kind != "u" && kind != "x" && kind != "d")
 			break
 		n++
+		if (kind == "x")
+			continue
+		if (kind == "d") {
+			# A recorded exception whose bytes changed: the
+			# SHA-256 (64 hex digits) comes before the name.
+			print "check-licences: " substr(rel, 65) \
+			    ": recorded exception, but the file changed" \
+			    " (sha256 " substr(rel, 1, 64) ")"
+			bad++
+			continue
+		}
 		path = root "/" rel
 		if (kind == "u" || readhead(path) < 0) {
 			print "check-licences: " rel ": cannot read " path
@@ -486,7 +508,18 @@ if [ -n "$scan" ]; then
 		fi
 	fi
 fi
-# The shell tests each name, so that awk never opens a directory.
+sha256() {
+	if command -v digest >/dev/null 2>&1; then
+		digest -a sha256 "$1"
+	elif command -v sha256sum >/dev/null 2>&1; then
+		sha256sum < "$1" | "$AWK" '{ print $1 }'
+	else
+		shasum -a 256 < "$1" | "$AWK" '{ print $1 }'
+	fi
+}
+# The shell tests each name, so that awk never opens a directory, and
+# marks a recorded exception "x" (the reviewed bytes) or "d" and the
+# SHA-256 (changed bytes).
 set -f
 IFS='
 '
@@ -497,6 +530,16 @@ for l in $names; do
 		p=$root/${l#f}
 		if [ -d "$p" ] || [ ! -r "$p" ]; then
 			l=u${l#f}
+		else
+			for e in $EXCEPTIONS; do
+				[ "${l#f}" = "${e%% *}" ] || continue
+				h=$(sha256 "$p") || h=unreadable
+				if [ "$h" = "${e##* }" ]; then
+					l=x${l#f}
+				else
+					l=d$h${l#f}
+				fi
+			done
 		fi
 		;;
 	esac
