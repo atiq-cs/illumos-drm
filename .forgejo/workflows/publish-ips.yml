@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright 2026 The illumos-drm authors
+#
+# Solstice CI (Forgejo Actions): build and publish the native illumos IPS
+# package archive to pkg-rs.openindiana.org/illumos-drm-test.
+#
+# Triggered ONLY on pushes to main and manual workflow_dispatch so pull
+# requests never receive PKG6_PUBLISH_JWT. The build/package step runs
+# without PKG6_PUBLISH_JWT in its environment; only the pre-flight check
+# and final archive upload receive the secret.
+#
+# Constraints of the runner (see ci.yml): no `uses:`, no `needs:`, no `if:`,
+# no artifacts; steps run as `sh -lc` from the checked-out repository root.
+name: publish-ips
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  publish-ips:
+    runs-on: illumos
+    timeout-minutes: 35
+    steps:
+      - name: Verify publish credential
+        env:
+          PKG6_PUBLISH_JWT: ${{ secrets.PKG6_PUBLISH_JWT }}
+        run: >
+          echo "job limit, enforced by the runner: 35 minutes of step time" &&
+          sh .solstice/publish-ips.sh --check-env
+
+      - name: Build and assemble IPS archive
+        run: sh .solstice/publish-ips.sh --build
+
+      - name: Publish IPS archive
+        env:
+          PKG6_PUBLISH_JWT: ${{ secrets.PKG6_PUBLISH_JWT }}
+        run: sh .solstice/publish-ips.sh --upload
