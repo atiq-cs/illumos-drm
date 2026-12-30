@@ -362,6 +362,28 @@ st=$?
 set -e
 expect 'list on /dev/fd/0' 0 'check-licences: 3 files, 0 refused'
 
+# A recorded exception passes with exactly its reviewed bytes (the
+# vendored file) and is refused, with the SHA-256, after any change.
+exc=drivers/gpu/drm/amd/display/modules/inc/mod_power.h
+mkdir -p "$tmp/exc/${exc%/*}"
+cp "$repo/usr/src/contrib/linux/$exc" "$tmp/exc/$exc"
+printf '%s\nmit.c\n' "$exc" > "$tmp/exc-list"
+cp "$t/mit.c" "$tmp/exc/"
+set +e
+out=$(sh "$check" "$tmp/exc" "$tmp/exc-list" 2> "$tmp/err")
+st=$?
+set -e
+expect 'recorded exception, reviewed bytes' 0 'check-licences: 2 files, 0 refused'
+printf '\n' >> "$tmp/exc/$exc"
+h=$(if command -v digest >/dev/null 2>&1; then digest -a sha256 "$tmp/exc/$exc";
+    else sha256sum < "$tmp/exc/$exc" | "$AWK" '{ print $1 }'; fi)
+set +e
+out=$(sh "$check" "$tmp/exc" "$tmp/exc-list" 2> "$tmp/err")
+st=$?
+set -e
+expect 'recorded exception, changed bytes' 1 "check-licences: $exc: recorded exception, but the file changed (sha256 $h)
+check-licences: 2 files, 1 refused"
+
 # An unreadable list fails without a summary.
 run "$tmp/no-such-list"
 expect 'missing list' 1 ''
