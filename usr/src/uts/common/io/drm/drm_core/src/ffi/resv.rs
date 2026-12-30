@@ -9,6 +9,7 @@ use alloc::boxed::Box;
 use core::ptr::NonNull;
 
 use ddi::Errno;
+use drm_core::cfence;
 use drm_core::karc::KArc;
 use drm_core::resv::{Resv, Usage};
 use drm_core::wwmutex::RESERVATION_CLASS;
@@ -168,8 +169,41 @@ pub unsafe extern "C" fn dma_resv_wait_timeout(
     let Some(r) = (unsafe { resv(obj) }) else { return i64::from(neg(Errno::EINVAL)) };
     let t = i64::try_from(timeout).unwrap_or(i64::MAX);
     let Some(u) = usage(u) else { return i64::from(neg(Errno::EINVAL)) };
-    let d = super::fence::deadline(t);
-    super::fence::wait_result(r.wait(u, intr, d, &ctx), t, d)
+    if t == 0 {
+        let d = super::fence::deadline(t);
+        return super::fence::wait_result(r.wait(u, intr, d, &ctx), t, d);
+    }
+    let mut fs = match r.fences(u, &ctx) {
+        Ok(fs) => fs,
+        Err(e) => return i64::from(neg(e)),
+    };
+    // As Linux: each fence through dma_fence_wait_timeout, so that a
+    // driver's ops->wait (radeon's lockup check, which ends the wait with
+    // -EDEADLK and starts the reset) is not bypassed; the time left is
+    // carried from one fence to the next.
+    let mut ret = t;
+    for fence in fs.iter() {
+        if ret <= 0 {
+            break;
+        }
+        ret = match cfence::native_of(fence) {
+            // SAFETY: native_of took a reference; thread context.
+            Some(p) => unsafe {
+                let w = cfence::wait_timeout(p, intr, ret, &super::fence::Hz, &ctx);
+                super::fence::dma_fence_put(p);
+                w
+            },
+            None => {
+                let d = super::fence::deadline(ret);
+                super::fence::wait_result(fence.wait(intr, d, &ctx), ret, d)
+            }
+        };
+    }
+    // Parked, as in drm_illumos_resv_fences: the fences may be of any domain.
+    while let Some(fence) = fs.len().checked_sub(1).and_then(|i| fs.swap_remove(i)) {
+        fence.put_parked();
+    }
+    ret
 }
 
 #[unsafe(no_mangle)]
